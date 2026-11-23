@@ -166,7 +166,7 @@ export default function RepositoryAnalyzer({
                             Repository Files
                         </h3>
 
-                        <div className="mt-3 max-h-96 overflow-auto rounded-lg border">
+                        <div className="mt-2 max-h-96 overflow-auto rounded-lg border">
                             {files.map((file) => (
                                 <div
                                     key={file.path}
