@@ -13,7 +13,7 @@ export default function GitHubButton() {
       onClick={handleLogin}
       className="
         flex items-center gap-3
-        rounded-lg
+        rounded-sm
         bg-black
         px-5 py-3
         font-medium text-white
