@@ -1,3 +1,4 @@
+
 import axios from "axios";
 
 import { env } from "../../../config/env.js";
@@ -36,35 +37,74 @@ export class NebiusProvider extends ModelProvider {
         return this.client;
     }
 
-    async generate({
-        messages,
-        tools = [],
-    }) {
+    async generate({ messages, tools = [] }) {
         const client = this.getClient();
 
         const body = {
             model: env.NEBIUS_MODEL,
             messages,
             temperature: 0.2,
-            tool_choice:
-                tools.length > 0
-                    ? "auto"
-                    : undefined,
-            tools:
-                tools.length > 0
-                    ? tools
-                    : undefined,
+            ...(tools.length > 0 && {
+                tool_choice: "auto",
+                tools,
+            }),
         };
 
-        const response =
-            await client.post(
+        try {
+            const response = await client.post(
                 "/chat/completions",
                 body
             );
 
-        return response.data;
+            return response.data;
+        } catch (error) {
+            const status = error.response?.status;
+            const data = error.response?.data;
+            const headers = error.response?.headers || {};
+
+            if (status === 429) {
+                const message =
+                    data?.error?.message ||
+                    data?.message ||
+                    "Provider rate limit exceeded.";
+
+                const retryAfter =
+                    headers["retry-after"] || "unknown";
+
+                const tokenReset =
+                    headers["x-ratelimit-reset-tokens"] || "unknown";
+
+                const requestReset =
+                    headers["x-ratelimit-reset-requests"] || "unknown";
+
+                throw new Error(
+                    [
+                        `AI provider returned HTTP 429.`,
+                        `Message: ${message}`,
+                        `Retry after: ${retryAfter}`,
+                        `Token limit reset: ${tokenReset}`,
+                        `Request limit reset: ${requestReset}`,
+                    ].join(" ")
+                );
+            }
+
+            if (status) {
+                throw new Error(
+                    `AI provider returned HTTP ${status}: ${
+                        data?.error?.message ||
+                        data?.message ||
+                        "Unknown provider error"
+                    }`
+                );
+            }
+
+            throw new Error(
+                `AI provider request failed: ${
+                    error.message || "Unknown network error"
+                }`
+            );
+        }
     }
 }
 
-export const nebiusProvider =
-    new NebiusProvider();
+export const nebiusProvider = new NebiusProvider();
