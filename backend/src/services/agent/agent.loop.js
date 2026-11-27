@@ -46,7 +46,7 @@ function getMessageSize(messages) {
 }
 
 /**
- * Keeps the system prompt and original task.
+ * Keeps the system promptschangi and original task.
  * Removes older completed assistant/tool interaction groups
  * if the conversation becomes too large.
  */
