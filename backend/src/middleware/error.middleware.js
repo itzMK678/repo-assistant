@@ -14,13 +14,24 @@ export const errorHandler = (error, req, res, next) => {
     error.response?.status ||
     500;
 
-  const message =
-    error.response?.data?.message ||
-    error.message ||
-    "Internal server error";
+  const isProviderError = error.name === "ProviderError";
+  const message = isProviderError
+    ? error.message
+    : error.response?.data?.message ||
+      error.message ||
+      "Internal server error";
+
+  if (statusCode === 429 && error.retryAfterSeconds) {
+    res.set("Retry-After", String(error.retryAfterSeconds));
+  }
 
   res.status(statusCode).json({
     success: false,
-    message
+    message,
+    ...(error.code ? { code: error.code } : {}),
+    ...(error.limitType ? { limitType: error.limitType } : {}),
+    ...(error.retryAfterSeconds
+      ? { retryAfterSeconds: error.retryAfterSeconds }
+      : {}),
   });
 };

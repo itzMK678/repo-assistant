@@ -73,6 +73,18 @@ export const env = {
     NEBIUS_MODEL:
         process.env.NEBIUS_MODEL,
 
+    AI_MAX_TOKENS:
+        Number(process.env.AI_MAX_TOKENS || 1024),
+
+    AI_TPM_LIMIT:
+        Number(process.env.AI_TPM_LIMIT || 8000),
+
+    AI_MAX_RETRIES:
+        Number(process.env.AI_MAX_RETRIES || 4),
+
+    AI_MAX_CONCURRENT:
+        Number(process.env.AI_MAX_CONCURRENT || 1),
+
 
     // =========================
     // AGENT LIMITS

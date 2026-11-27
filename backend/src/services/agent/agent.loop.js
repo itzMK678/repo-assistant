@@ -22,14 +22,39 @@ import {
     emitAgentEvent,
 } from "./agent.events.js";
 
-// Approximate context-size safeguards.
-// These are character limits, NOT exact token limits.
-const MAX_CONTEXT_CHARS = 24000;
-const MAX_TOOL_RESULT_CHARS = 6000;
+// Approximate context-size safeguards (character budgets tuned for 8k TPM limits).
+const MAX_CONTEXT_CHARS = 11000;
+const MAX_TOTAL_PAYLOAD_CHARS = 15000;
+const MAX_TOOL_RESULT_CHARS = 2400;
+const COMPACTED_OLD_TOOL_CHARS = 320;
 
 function serializeToolResult(result) {
-    const serialized = JSON.stringify(result);
+    if (result && typeof result === "object") {
+        const compact = { ...result };
 
+        // Trim large file lists before serializing
+        if (Array.isArray(compact.files) && compact.files.length > 60) {
+            compact.totalFiles = compact.files.length;
+            compact.files = compact.files.slice(0, 60);
+            compact.filesTruncated = true;
+        }
+
+        // Trim large text fields cleanly
+        for (const field of ["content", "stdout", "stderr", "output"]) {
+            if (typeof compact[field] === "string" && compact[field].length > 1800) {
+                compact[field] =
+                    compact[field].slice(0, 1800) + "\n...[truncated]";
+                compact[`${field}Truncated`] = true;
+            }
+        }
+
+        const compactSerialized = JSON.stringify(compact);
+        if (compactSerialized.length <= MAX_TOOL_RESULT_CHARS) {
+            return compactSerialized;
+        }
+    }
+
+    const serialized = JSON.stringify(result);
     if (serialized.length <= MAX_TOOL_RESULT_CHARS) {
         return serialized;
     }
@@ -45,12 +70,31 @@ function getMessageSize(messages) {
     return JSON.stringify(messages).length;
 }
 
+function compressOldGroup(group) {
+    return group.map((msg) => {
+        if (
+            msg.role === "tool" &&
+            typeof msg.content === "string" &&
+            msg.content.length > COMPACTED_OLD_TOOL_CHARS
+        ) {
+            return {
+                ...msg,
+                content: JSON.stringify({
+                    compacted: true,
+                    preview: msg.content.slice(0, COMPACTED_OLD_TOOL_CHARS),
+                }),
+            };
+        }
+        return msg;
+    });
+}
+
 /**
- * Keeps the system promptschangi and original task.
- * Removes older completed assistant/tool interaction groups
- * if the conversation becomes too large.
+ * Keeps the system prompt and original task.
+ * Compresses older tool outputs first, then removes oldest completed
+ * assistant/tool interaction groups if the payload still exceeds budget.
  */
-function compactMessages(messages) {
+function compactMessages(messages, toolChars = 0) {
     if (messages.length <= 2) {
         return messages;
     }
@@ -78,21 +122,31 @@ function compactMessages(messages) {
         groups.push(currentGroup);
     }
 
+    // Compress older tool results while keeping the latest group intact
+    const compressedGroups = groups.map((group, idx) =>
+        idx < groups.length - 1 ? compressOldGroup(group) : group
+    );
+
+    const effectiveMaxChars = Math.min(
+        MAX_CONTEXT_CHARS,
+        Math.max(4000, MAX_TOTAL_PAYLOAD_CHARS - toolChars)
+    );
+
     let compacted = [
         ...fixedMessages,
-        ...groups.flat(),
+        ...compressedGroups.flat(),
     ];
 
     // Remove oldest completed groups while preserving the latest group.
     while (
-        getMessageSize(compacted) > MAX_CONTEXT_CHARS &&
-        groups.length > 1
+        getMessageSize(compacted) > effectiveMaxChars &&
+        compressedGroups.length > 1
     ) {
-        groups.shift();
+        compressedGroups.shift();
 
         compacted = [
             ...fixedMessages,
-            ...groups.flat(),
+            ...compressedGroups.flat(),
         ];
     }
 
@@ -117,6 +171,7 @@ export async function runAgentLoop({
     ];
 
     const tools = getToolDefinitions();
+    const toolChars = JSON.stringify(tools).length;
 
     while (true) {
         checkExecutionTime(limits);
@@ -125,10 +180,9 @@ export async function runAgentLoop({
         context.iteration = limits.iterations;
 
         // Reduce accumulated context before every model request.
-        context.messages = compactMessages(context.messages);
+        context.messages = compactMessages(context.messages, toolChars);
 
         const messageChars = getMessageSize(context.messages);
-        const toolChars = JSON.stringify(tools).length;
 
         emitAgentEvent({
             sessionId: context.sessionId,
