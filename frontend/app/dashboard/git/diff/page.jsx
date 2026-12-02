@@ -21,7 +21,7 @@ export default function DiffPage() {
         }
       }
     } catch {
-      // ignore localStorage errors
+      // ignore localStorag errors
     }
   }, []);
 
