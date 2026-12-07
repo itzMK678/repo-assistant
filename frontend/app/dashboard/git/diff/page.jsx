@@ -32,7 +32,7 @@ export default function DiffPage() {
           href="/dashboard/git"
           className="text-sm text-slate-400 hover:text-white"
         >
-          ← Git Workflow
+          ←Git Workflow
         </Link>
 
         <h1 className="mt-6 text-3xl font-bold">Review Code Diff</h1>
