@@ -5,6 +5,10 @@ import {
     runSandbox,
 } from "../controllers/sandbox.controller.js";
 
+import {
+    requireAuth,
+} from "../middleware/auth.middleware.js";
+
 const router = express.Router();
 
 router.get(
@@ -14,6 +18,7 @@ router.get(
 
 router.post(
     "/run",
+    requireAuth,
     runSandbox
 );
 

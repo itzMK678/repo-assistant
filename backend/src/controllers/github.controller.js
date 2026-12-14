@@ -237,7 +237,19 @@ export async function githubLogout(
     );
 
     res.clearCookie(
-      "repoassistant_session"
+      "repoassistant_session",
+      {
+        httpOnly: true,
+        secure:
+          process.env.NODE_ENV ===
+          "production",
+        sameSite:
+          process.env.NODE_ENV ===
+          "production"
+            ? "none"
+            : "lax",
+        path: "/",
+      }
     );
 
     res.json({

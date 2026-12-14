@@ -4,6 +4,7 @@ import {
 
 import {
     prepareRepositoryWorkspace,
+    cleanupRepositoryWorkspace,
 } from "../services/agent/repository-workspace.service.js";
 
 import {
@@ -18,11 +19,12 @@ export async function runAgentController(
     res,
     next
 ) {
+    let resolvedWorkspacePath = null;
+
     try {
         const {
             task,
             repository,
-            workspacePath,
             files,
         } = req.body;
 
@@ -33,9 +35,8 @@ export async function runAgentController(
             });
         }
 
-        const resolvedWorkspacePath = await prepareRepositoryWorkspace({
+        resolvedWorkspacePath = await prepareRepositoryWorkspace({
             repository,
-            workspacePath,
             userId: req.user?.id,
             initialFiles: files,
         });
@@ -53,6 +54,10 @@ export async function runAgentController(
         });
     } catch (error) {
         next(error);
+    } finally {
+        if (resolvedWorkspacePath) {
+            await cleanupRepositoryWorkspace(resolvedWorkspacePath);
+        }
     }
 }
 

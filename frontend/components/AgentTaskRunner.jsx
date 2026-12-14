@@ -44,6 +44,10 @@ export default function AgentTaskRunner({ repository }) {
 
       setStepMessage("Preparing isolated workspace and loading repository files...");
 
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("repoassistant_published_pr");
+      }
+
       const timer = setTimeout(() => {
         setStepMessage("Agent analyzing files and executing tools in Docker sandbox...");
       }, 3000);
@@ -117,6 +121,10 @@ export default function AgentTaskRunner({ repository }) {
 
       setPublishSuccess(response);
       setShowPublishModal(false);
+
+      if (typeof window !== "undefined") {
+        localStorage.setItem("repoassistant_published_pr", JSON.stringify(response));
+      }
     } catch (err) {
       setPublishError(err.message || "Failed to create branch and Pull Request on GitHub.");
     } finally {

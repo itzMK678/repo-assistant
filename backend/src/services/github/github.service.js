@@ -530,20 +530,49 @@ export async function commitAndPushFiles({
   for (const file of files) {
     if (!file?.path) continue;
 
+    const encodedFilePath = file.path
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/");
+
     let existingSha;
     try {
       const existing = await github.get(
-        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${file.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branchName)}`
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedFilePath}?ref=${encodeURIComponent(branchName)}`
       );
       existingSha = existing.data?.sha;
     } catch {
       // File does not exist yet (creating brand new file)
     }
 
+    if (file.status === "deleted") {
+      if (!existingSha) {
+        continue;
+      }
+
+      await github.delete(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedFilePath}`,
+        {
+          data: {
+            message: `${commitMessage}: delete ${file.path}`,
+            sha: existingSha,
+            branch: branchName,
+          },
+        }
+      );
+
+      results.push({
+        path: file.path,
+        status: "deleted",
+        sha: null,
+      });
+      continue;
+    }
+
     const contentBase64 = Buffer.from(file.content ?? "").toString("base64");
 
     const putRes = await github.put(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${file.path.split("/").map(encodeURIComponent).join("/")}`,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedFilePath}`,
       {
         message: `${commitMessage}: ${file.path}`,
         content: contentBase64,
@@ -554,6 +583,7 @@ export async function commitAndPushFiles({
 
     results.push({
       path: file.path,
+      status: file.status || (existingSha ? "modified" : "added"),
       sha: putRes.data?.content?.sha,
     });
   }

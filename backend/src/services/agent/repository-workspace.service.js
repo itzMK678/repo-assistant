@@ -14,6 +14,29 @@ import {
     writeWorkspaceFile,
 } from "./workspace.service.js";
 
+import {
+    isIgnoredPath,
+} from "../../utils/repository.utils.js";
+
+const MAX_REPO_FILES = 300;
+const FETCH_CONCURRENCY = 10;
+
+function assertSafeTempWorkspace(workspacePath) {
+    const resolved = path.resolve(workspacePath);
+    const tmpRoot = path.resolve(os.tmpdir());
+    const relative = path.relative(tmpRoot, resolved);
+
+    if (
+        !relative ||
+        relative.startsWith("..") ||
+        path.isAbsolute(relative)
+    ) {
+        throw new Error(`Unsafe workspacePath: ${workspacePath}`);
+    }
+
+    return resolved;
+}
+
 /**
  * Prepares a persistent local workspace for the agent to work on.
  * Fetches repository files via Phase 2 GitHub service if repository is provided,
@@ -26,10 +49,11 @@ export async function prepareRepositoryWorkspace({
     workspacePath,
     initialFiles = [],
 }) {
-    // If a valid workspacePath was provided, verify and use it
+    // If a workspacePath was provided, verify it is inside os.tmpdir()
     if (workspacePath) {
-        await fs.mkdir(workspacePath, { recursive: true });
-        return workspacePath;
+        const safePath = assertSafeTempWorkspace(workspacePath);
+        await fs.mkdir(safePath, { recursive: true });
+        return safePath;
     }
 
     const sessionId = crypto.randomUUID();
@@ -82,35 +106,47 @@ export async function prepareRepositoryWorkspace({
                 });
 
                 const blobs = (treeData?.tree || []).filter(
-                    (item) => item.type === "blob"
+                    (item) => item.type === "blob" && !isIgnoredPath(item.path)
                 );
 
-                // Fetch files (limit to sensible count to prevent rate limits)
-                for (const item of blobs.slice(0, 100)) {
-                    try {
-                        const fileData = await getRepositoryFile({
-                            accessToken: token,
-                            owner,
-                            repo,
-                            path: item.path,
-                            branch,
-                        });
+                if (blobs.length > MAX_REPO_FILES) {
+                    console.warn(
+                        `Repository ${owner}/${repo} has ${blobs.length} files; loading first ${MAX_REPO_FILES} into workspace.`
+                    );
+                }
 
-                        let content = "";
-                        if (fileData.encoding === "base64" && fileData.content) {
-                            content = Buffer.from(fileData.content, "base64").toString("utf8");
-                        } else if (typeof fileData.content === "string") {
-                            content = fileData.content;
-                        }
+                const itemsToFetch = blobs.slice(0, MAX_REPO_FILES);
 
-                        await writeWorkspaceFile({
-                            workspacePath: targetDir,
-                            filePath: item.path,
-                            content,
-                        });
-                    } catch {
-                        // Skip binary or inaccessible files
-                    }
+                for (let i = 0; i < itemsToFetch.length; i += FETCH_CONCURRENCY) {
+                    const batch = itemsToFetch.slice(i, i + FETCH_CONCURRENCY);
+                    await Promise.all(
+                        batch.map(async (item) => {
+                            try {
+                                const fileData = await getRepositoryFile({
+                                    accessToken: token,
+                                    owner,
+                                    repo,
+                                    path: item.path,
+                                    branch,
+                                });
+
+                                let content = "";
+                                if (fileData.encoding === "base64" && fileData.content) {
+                                    content = Buffer.from(fileData.content, "base64").toString("utf8");
+                                } else if (typeof fileData.content === "string") {
+                                    content = fileData.content;
+                                }
+
+                                await writeWorkspaceFile({
+                                    workspacePath: targetDir,
+                                    filePath: item.path,
+                                    content,
+                                });
+                            } catch {
+                                // Skip binary or inaccessible files
+                            }
+                        })
+                    );
                 }
             } catch (err) {
                 console.error("Failed to fetch repository files from GitHub:", err.message);

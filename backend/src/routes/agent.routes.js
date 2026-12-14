@@ -7,7 +7,6 @@ import {
 
 import {
     requireAuth,
-    optionalAuth,
 } from "../middleware/auth.middleware.js";
 
 const router =
@@ -15,7 +14,7 @@ const router =
 
 router.post(
     "/run",
-    optionalAuth,
+    requireAuth,
     runAgentController
 );
 
