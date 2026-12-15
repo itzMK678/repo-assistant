@@ -1,7 +1,54 @@
+function groupDiffSegments(lines = []) {
+  const segments = [];
+
+  for (const line of lines) {
+    const isChange = line.type === "added" || line.type === "removed";
+    const last = segments[segments.length - 1];
+
+    if (isChange) {
+      if (last && last.kind === "change") {
+        last.lines.push(line);
+      } else {
+        segments.push({ kind: "change", lines: [line] });
+      }
+    } else {
+      if (last && last.kind === "unchanged") {
+        last.count += 1;
+      } else {
+        segments.push({ kind: "unchanged", count: 1 });
+      }
+    }
+  }
+
+  return segments;
+}
+
+function ChangedCodeBlock({ filePath, segmentIndex, lines }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 font-mono text-sm shadow-sm">
+      {lines.map((line, index) => (
+        <div
+          key={`${filePath}-${segmentIndex}-${index}`}
+          className={`flex px-3 py-1 ${
+            line.type === "added"
+              ? "bg-green-950/60 text-green-300"
+              : "bg-red-950/60 text-red-300"
+          }`}
+        >
+          <span className="mr-3 select-none font-bold">
+            {line.type === "added" ? "+" : "-"}
+          </span>
+          <span className="whitespace-pre">{line.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function DiffViewer({ files = [] }) {
   if (!files || files.length === 0) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+      <div className="rounded-xl border border-slate-800 bg-black p-6">
         <h2 className="font-semibold text-white">Proposed Changes</h2>
         <p className="mt-3 text-sm text-slate-400">
           No diff is available yet. Run an agent task to prepare changes.
@@ -12,45 +59,44 @@ export default function DiffViewer({ files = [] }) {
 
   return (
     <div className="space-y-5">
-      {files.map((file) => (
-        <section
-          key={file.path}
-          className="overflow-hidden rounded-xl border border-slate-800"
-        >
-          <div className="flex items-center justify-between bg-slate-900 px-4 py-3 font-mono text-sm text-white">
-            <span>{file.path}</span>
-            {file.status && (
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                {file.status}
-              </span>
-            )}
-          </div>
+      {files.map((file) => {
+        const segments = groupDiffSegments(file.lines || []);
 
-          <pre className="overflow-x-auto bg-slate-950 p-4 font-mono text-sm">
-            {(file.lines || []).map((line, index) => (
-              <div
-                key={`${file.path}-${index}`}
-                className={`flex px-2 py-0.5 ${
-                  line.type === "added"
-                    ? "bg-green-950/60 text-green-300"
-                    : line.type === "removed"
-                    ? "bg-red-950/60 text-red-300"
-                    : "text-slate-400"
-                }`}
-              >
-                <span className="mr-3 select-none font-bold">
-                  {line.type === "added"
-                    ? "+"
-                    : line.type === "removed"
-                    ? "-"
-                    : " "}
+        return (
+          <section
+            key={file.path}
+            className="overflow-hidden rounded-xl border border-slate-800 bg-black"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-3 font-mono text-sm text-white">
+              <span>{file.path}</span>
+              {file.status && (
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                  {file.status}
                 </span>
-                <span className="whitespace-pre">{line.text}</span>
-              </div>
-            ))}
-          </pre>
-        </section>
-      ))}
+              )}
+            </div>
+
+            <div className="bg-black p-4 space-y-2">
+              {segments.map((segment, index) =>
+                segment.kind === "change" ? (
+                  <ChangedCodeBlock
+                    key={`${file.path}-seg-${index}`}
+                    filePath={file.path}
+                    segmentIndex={index}
+                    lines={segment.lines}
+                  />
+                ) : (
+                  <div
+                    key={`${file.path}-seg-${index}`}
+                    aria-label={`${segment.count} unchanged lines`}
+                    className="h-6 w-full bg-black"
+                  />
+                )
+              )}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }
