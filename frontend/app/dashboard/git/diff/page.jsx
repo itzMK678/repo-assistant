@@ -56,7 +56,7 @@ export default function DiffPage() {
             href="/dashboard"
             className="rounded-lg border border-slate-700 px-5 py-3 text-sm text-slate-300 hover:bg-slate-900"
           >
-            Back to Dashboard
+            B a c k to Dashboard
           </Link>
         </div>
       </div>
