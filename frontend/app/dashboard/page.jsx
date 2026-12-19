@@ -34,6 +34,7 @@ export default function DashboardPage() {
               Component Preview
             </Link>
 
+            {/* Temporarily hidden for Phase 1 cleanup (implementations preserved at /dashboard/git and /dashboard/testing)
             <Link
               href="/dashboard/git"
               className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500"
@@ -47,6 +48,7 @@ export default function DashboardPage() {
             >
               Phase 8 Testing
             </Link>
+            */}
 
             <div className="text-sm">
               <BackendStatus />
@@ -89,6 +91,7 @@ export default function DashboardPage() {
             </div>
 
             <RepositoryAnalyzer
+              key={selectedRepository.fullName}
               owner={selectedRepository.owner}
               repo={selectedRepository.name}
             />

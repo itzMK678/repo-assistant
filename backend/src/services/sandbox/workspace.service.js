@@ -3,22 +3,7 @@ import os from "os";
 import path from "path";
 import crypto from "crypto";
 import { decodeGitHubFileContent } from "../../utils/repository.utils.js";
-
-function normalizeRelativePath(filePath) {
-    const normalized = path.posix.normalize(
-        String(filePath).replaceAll("\\", "/")
-    );
-
-    if (
-        normalized.startsWith("../") ||
-        normalized === ".." ||
-        normalized.startsWith("/")
-    ) {
-        throw new Error(`Unsafe file path: ${filePath}`);
-    }
-
-    return normalized;
-}
+import { writeWorkspaceFile } from "../agent/workspace.service.js";
 
 export async function createWorkspace(files = []) {
     const workspaceId = crypto.randomUUID();
@@ -32,33 +17,16 @@ export async function createWorkspace(files = []) {
             continue;
         }
 
-        const safePath = normalizeRelativePath(file.path);
-
-        const destination = path.join(workspacePath, safePath);
-
-        const relative = path.relative(workspacePath, destination);
-
-        if (
-            relative.startsWith("..") ||
-            path.isAbsolute(relative)
-        ) {
-            throw new Error(`Unsafe file path: ${file.path}`);
-        }
-
-        await fs.mkdir(path.dirname(destination), {
-            recursive: true,
-        });
-
         const content =
             file.encoding === "base64"
                 ? decodeGitHubFileContent(file) ?? ""
                 : file.content ?? "";
 
-        await fs.writeFile(
-            destination,
+        await writeWorkspaceFile({
+            workspacePath,
+            filePath: file.path,
             content,
-            "utf8"
-        );
+        });
     }
 
     return workspacePath;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 
 import {
     analyzeRepository,
@@ -21,13 +21,6 @@ export default function RepositoryAnalyzer({
     const [error, setError] = useState("");
     const [selectedFile, setSelectedFile] = useState(null);
     const [fileLoading, setFileLoading] = useState(false);
-
-    useEffect(() => {
-        setAnalysis(null);
-        setFiles([]);
-        setError("");
-        setSelectedFile(null);
-    }, [owner, repo]);
 
     async function handleSelectFile(filePath) {
         try {
