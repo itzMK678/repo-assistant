@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { runAgentTask, publishChanges } from "../lib/api";
 import DiffViewer from "./git/DiffViewer";
+import CodePreviewPanel from "./preview/CodePreviewPanel";
+import { isPreviewableFile } from "../lib/previewCompiler";
 
 export default function AgentTaskRunner({ repository }) {
   const [task, setTask] = useState("");
@@ -12,6 +14,7 @@ export default function AgentTaskRunner({ repository }) {
   const [error, setError] = useState("");
   const [showDiff, setShowDiff] = useState(false);
   const [openTools, setOpenTools] = useState(false);
+  const [selectedPreviewPath, setSelectedPreviewPath] = useState("");
 
   // Approval & Publishing state
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -22,10 +25,40 @@ export default function AgentTaskRunner({ repository }) {
   const [publishError, setPublishError] = useState("");
 
   const suggestions = [
-    "Inspect the repository structure and verify build status",
-    "Find bugs or failing tests, fix them, and run tests",
-    "Add a unit test suite for the main logic",
+    "Create a modern responsive navbar with a logo, navigation links, and a login button",
+    "Create a reusable hero section with headline, subtitle, and primary/secondary CTA buttons",
+    "Create a responsive 3-tier pricing section with monthly/annual toggle",
   ];
+
+  const previewableFiles = useMemo(() => {
+    return (agentResult?.files || []).filter(
+      (f) =>
+        f.status !== "deleted" &&
+        typeof f.content === "string" &&
+        isPreviewableFile(f.path)
+    );
+  }, [agentResult]);
+
+  const activePreviewFile = useMemo(() => {
+    if (previewableFiles.length === 0) return null;
+    return (
+      previewableFiles.find((f) => f.path === selectedPreviewPath) ||
+      previewableFiles[0]
+    );
+  }, [previewableFiles, selectedPreviewPath]);
+
+  function handleRejectChanges() {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("repoassistant_active_task");
+    }
+    setAgentResult(null);
+    setSelectedPreviewPath("");
+    setShowDiff(false);
+    setOpenTools(false);
+    setPublishSuccess(null);
+    setPublishError("");
+    setStatus("idle");
+  }
 
   async function handleRunAgent(taskText = task) {
     const promptToRun = taskText.trim();
@@ -68,6 +101,13 @@ export default function AgentTaskRunner({ repository }) {
       }
 
       setAgentResult(response.result);
+      const firstPreview = (response.result.files || []).find(
+        (f) =>
+          f.status !== "deleted" &&
+          typeof f.content === "string" &&
+          isPreviewableFile(f.path)
+      );
+      setSelectedPreviewPath(firstPreview?.path || "");
       setStatus(response.result.success ? "completed" : "failed");
 
       // Save to localStorage for Git Workflow pages
@@ -244,6 +284,50 @@ export default function AgentTaskRunner({ repository }) {
             </p>
           </div>
 
+          {/* Live Component Preview (shown immediately for generated UI components) */}
+          {activePreviewFile && (
+            <div className="space-y-3 rounded-xl border border-blue-900/50 bg-slate-950 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold text-white">
+                    Live Component Preview
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    Isolated sandbox preview on a pure black (#000000) background.
+                  </p>
+                </div>
+
+                {previewableFiles.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {previewableFiles.map((file) => (
+                      <button
+                        key={file.path}
+                        type="button"
+                        onClick={() => setSelectedPreviewPath(file.path)}
+                        className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition ${
+                          activePreviewFile.path === file.path
+                            ? "border-blue-500 bg-blue-950/70 text-blue-300"
+                            : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                        }`}
+                      >
+                        {file.path}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <CodePreviewPanel
+                key={activePreviewFile.path}
+                initialCode={activePreviewFile.content}
+                filePath={activePreviewFile.path}
+                allFiles={agentResult.files || []}
+                defaultTab="preview"
+                minHeight={420}
+              />
+            </div>
+          )}
+
           {/* Action Row: Diff Inspection & Permission to Push */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -268,15 +352,24 @@ export default function AgentTaskRunner({ repository }) {
               )}
             </div>
 
-            {/* Permission to Push Button */}
+            {/* Approve / Reject Controls */}
             {agentResult.files?.length > 0 && !publishSuccess && (
-              <button
-                type="button"
-                onClick={() => setShowPublishModal(true)}
-                className="flex items-center gap-2 rounded-lg bg-green-600 px-5 py-2 text-xs font-semibold text-white shadow transition hover:bg-green-500"
-              >
-                🚀 Approve & Push to GitHub
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRejectChanges}
+                  className="rounded-lg border border-red-800/70 bg-red-950/40 px-4 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-900/50"
+                >
+                  Reject Changes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPublishModal(true)}
+                  className="flex items-center gap-2 rounded-lg bg-green-600 px-5 py-2 text-xs font-semibold text-white shadow transition hover:bg-green-500"
+                >
+                  🚀 Approve & Push to GitHub
+                </button>
+              </div>
             )}
           </div>
 

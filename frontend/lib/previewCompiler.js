@@ -9,6 +9,26 @@ const PREVIEWABLE_EXTENSIONS = new Set([
   ".htm",
 ]);
 
+const SERVER_ONLY_MODULES = new Set([
+  "next/headers",
+  "next/server",
+  "server-only",
+  "fs",
+  "fs/promises",
+  "path",
+  "os",
+  "child_process",
+  "net",
+  "tls",
+  "dgram",
+  "pg",
+  "mysql",
+  "mysql2",
+  "mongodb",
+  "mongoose",
+  "@prisma/client",
+]);
+
 export function isPreviewableFile(filePath = "") {
   const lower = filePath.toLowerCase();
   for (const ext of PREVIEWABLE_EXTENSIONS) {
@@ -38,12 +58,7 @@ export function detectPreviewMode(code = "", filePath = "") {
     /\breturn\s*\(\s*</.test(trimmed);
 
   if (hasReactSignals || lower.endsWith(".js") || lower.endsWith(".ts")) {
-    // Plain .js without JSX or HTML tags might still be a non-component module,
-    // but if it has JSX or exports a component, treat as react.
-    if (
-      hasReactSignals ||
-      /<[A-Za-z][A-Za-z0-9]*[\s/>]/.test(trimmed)
-    ) {
+    if (hasReactSignals || /<[A-Za-z][A-Za-z0-9]*[\s/>]/.test(trimmed)) {
       return "react";
     }
   }
@@ -59,6 +74,48 @@ export function detectPreviewMode(code = "", filePath = "") {
   }
 
   return "react";
+}
+
+function collectPackageSpecifiers(code = "") {
+  const specifiers = new Set();
+  const importRegex =
+    /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+  let match;
+  while ((match = importRegex.exec(code)) !== null) {
+    const spec = match[1];
+    if (
+      spec &&
+      !spec.startsWith(".") &&
+      !spec.startsWith("/") &&
+      !spec.startsWith("http://") &&
+      !spec.startsWith("https://")
+    ) {
+      specifiers.add(spec);
+    }
+  }
+  return Array.from(specifiers);
+}
+
+export function detectPreviewLimitations(code = "") {
+  const issues = [];
+
+  if (/\bexport\s+default\s+async\s+function\b/.test(code)) {
+    issues.push(
+      "This looks like an async Next.js Server Component (`export default async function`). Async Server Components cannot render directly inside the isolated browser preview. Extract the visual UI into a synchronous client component to preview it."
+    );
+  }
+
+  const imports = collectPackageSpecifiers(code);
+  const blocked = imports.filter(
+    (spec) => SERVER_ONLY_MODULES.has(spec) || spec.startsWith("node:")
+  );
+  if (blocked.length > 0) {
+    issues.push(
+      `This component imports server-only module(s): ${blocked.join(", ")}. Isolated browser previews cannot run server-only, filesystem, or database code.`
+    );
+  }
+
+  return issues;
 }
 
 function detectNeedsTailwind(code = "") {
@@ -120,37 +177,21 @@ function resolveRelativeFile(basePath, importPath, allFiles = []) {
   return null;
 }
 
-function collectPackageSpecifiers(code = "") {
-  const specifiers = new Set();
-  const importRegex =
-    /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-  let match;
-  while ((match = importRegex.exec(code)) !== null) {
-    const spec = match[1];
-    if (
-      spec &&
-      !spec.startsWith(".") &&
-      !spec.startsWith("/") &&
-      !spec.startsWith("http://") &&
-      !spec.startsWith("https://")
-    ) {
-      specifiers.add(spec);
-    }
-  }
-  return Array.from(specifiers);
-}
-
 function prepareReactSource(rawCode, filePath = "Component.jsx", allFiles = []) {
   let code = rawCode.replace(/^\s*['"]use (client|server)['"];?\s*/gm, "");
   const collectedCss = [];
 
-  // Handle CSS imports (inline if found in allFiles, strip otherwise)
+  // Inline matching relative CSS imports, stripping Tailwind @import directives
   code = code.replace(
     /^\s*import\s+['"]([^'"]+\.(?:css|scss|sass))['"];?\s*$/gm,
     (_full, cssPath) => {
       const matched = resolveRelativeFile(filePath, cssPath, allFiles);
       if (matched?.content) {
-        collectedCss.push(matched.content);
+        const cleanedCss = matched.content.replace(
+          /@import\s+["']tailwindcss["']\s*;?/g,
+          ""
+        );
+        collectedCss.push(cleanedCss);
       }
       return "";
     }
@@ -164,7 +205,6 @@ function prepareReactSource(rawCode, filePath = "Component.jsx", allFiles = []) 
   if (!hasModuleOrComponentDecl && trimmed.startsWith("<")) {
     code = `export default function PreviewComponent() {\n  return (\n    <>\n${code}\n    </>\n  );\n}`;
   } else if (!/\bexport\s+(default|{)/.test(code)) {
-    // Check if there is an exported named symbol or top-level PascalCase component
     const namedExportMatch = code.match(
       /\bexport\s+(?:async\s+)?(?:function|const|class)\s+([A-Z][A-Za-z0-9_]*)/
     );
@@ -199,6 +239,7 @@ function prepareReactSource(rawCode, filePath = "Component.jsx", allFiles = []) 
 function buildErrorBridgeScript() {
   return `
 <script>
+window.process = window.process || { env: { NODE_ENV: "development" } };
 (function() {
   function sendError(title, message, stack) {
     try {
@@ -233,6 +274,18 @@ export function buildPreviewDocument({
   allFiles = [],
   tailwindMode = "auto", // "auto" | "on" | "off"
 }) {
+  if (!code || !code.trim()) {
+    return {
+      mode: detectPreviewMode(code, filePath),
+      compileError: {
+        title: "Empty Component",
+        message: "No component code was provided to preview.",
+        loc: null,
+      },
+      html: "",
+    };
+  }
+
   const mode = detectPreviewMode(code, filePath);
   const useTailwind =
     tailwindMode === "on" ||
@@ -262,7 +315,6 @@ export function buildPreviewDocument({
       /^<!doctype\s+html/i.test(trimmed) || /<html[\s>]/i.test(trimmed);
 
     if (isFullDoc) {
-      // Extract <head> and <body> contents so outer body stays #000000
       const headMatch = trimmed.match(/<head[^>]*>([\s\S]*?)<\/head>/i);
       const bodyMatch = trimmed.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
       const headContent = headMatch ? headMatch[1] : "";
@@ -307,6 +359,20 @@ export function buildPreviewDocument({
     };
   }
 
+  // Detect unsupported isolated-preview patterns before transpiling
+  const limitations = detectPreviewLimitations(code);
+  if (limitations.length > 0) {
+    return {
+      mode,
+      compileError: {
+        title: "Unsupported in Isolated Preview",
+        message: limitations.join("\n\n"),
+        loc: null,
+      },
+      html: "",
+    };
+  }
+
   // React / JSX / TSX mode
   try {
     const normalizedPath = (filePath || "Component.jsx").replaceAll("\\", "/");
@@ -329,6 +395,23 @@ export default function Image({ src, alt = "", fill, priority, ...props }) {
   const resolvedSrc = typeof src === "string" ? src : (src && src.src) || "";
   return React.createElement("img", { src: resolvedSrc, alt, ...props });
 }`
+      ),
+      "next/navigation": toDataModuleUrl(
+        `export function usePathname() { return "/"; }
+export function useSearchParams() { return new URLSearchParams(); }
+export function useParams() { return {}; }
+export function useRouter() {
+  return {
+    push: () => {},
+    replace: () => {},
+    back: () => {},
+    forward: () => {},
+    refresh: () => {},
+    prefetch: () => {},
+  };
+}
+export function redirect(url) { throw new Error("Navigation redirect is disabled in preview: " + url); }
+export function notFound() { throw new Error("notFound() was called inside isolated preview."); }`
       ),
       "__preview_entry__": toDataModuleUrl(entry.js),
     };
