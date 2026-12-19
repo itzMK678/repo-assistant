@@ -1,3 +1,5 @@
+import { logger, redactSensitiveText, sanitizeErrorForLog } from "../utils/logger.js";
+
 export const notFoundHandler = (req, res) => {
   res.status(404).json({
     success: false,
@@ -6,20 +8,31 @@ export const notFoundHandler = (req, res) => {
 };
 
 export const errorHandler = (error, req, res, next) => {
-  console.error("Server error:", error);
+  logger.error("Server error:", {
+    method: req?.method,
+    path: req?.originalUrl,
+    ...sanitizeErrorForLog(error),
+  });
 
-  const statusCode =
+  const rawStatus =
     error.statusCode ||
     error.status ||
     error.response?.status ||
     500;
 
+  const statusCode =
+    Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
+      ? rawStatus
+      : 500;
+
   const isProviderError = error.name === "ProviderError";
-  const message = isProviderError
+  const rawMessage = isProviderError
     ? error.message
     : error.response?.data?.message ||
       error.message ||
       "Internal server error";
+
+  const message = redactSensitiveText(rawMessage);
 
   if (statusCode === 429 && error.retryAfterSeconds) {
     res.set("Retry-After", String(error.retryAfterSeconds));

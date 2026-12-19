@@ -4,6 +4,11 @@ import axios from "axios";
 import { pool } from "../../config/database.js";
 import { env } from "../../config/env.js";
 import { encrypt, decrypt } from "../../utils/crypto.js";
+import {
+  decodeGitHubFileContent,
+  getFileExtension,
+  isBinaryExtension,
+} from "../../utils/repository.utils.js";
 
 /* =========================================================
    GitHub API Client
@@ -11,22 +16,71 @@ import { encrypt, decrypt } from "../../utils/crypto.js";
 
 const GITHUB_API_URL = "https://api.github.com";
 
-function createGitHubClient(accessToken) {
-  if (!accessToken) {
-    throw new Error("GitHub access token is required");
+function buildSanitizedGitHubError(axiosError) {
+  const status = axiosError?.response?.status || axiosError?.statusCode || 500;
+  const githubMessage = axiosError?.response?.data?.message;
+  const rateRemaining = axiosError?.response?.headers?.["x-ratelimit-remaining"];
+
+  let message = githubMessage || axiosError?.message || "GitHub API request failed.";
+  let code = "GITHUB_API_ERROR";
+
+  if (status === 401) {
+    message =
+      "GitHub authentication failed (401 Bad credentials). Please reconnect your GitHub account.";
+    code = "GITHUB_BAD_CREDENTIALS";
+  } else if (status === 403 && rateRemaining === "0") {
+    message = "GitHub API rate limit exceeded. Please try again later.";
+    code = "GITHUB_RATE_LIMIT";
+  } else if (status === 404) {
+    message = githubMessage || "GitHub resource not found.";
+    code = "GITHUB_NOT_FOUND";
+  } else if (status === 409) {
+    message = githubMessage || "GitHub repository conflict.";
+    code = "GITHUB_CONFLICT";
   }
 
-  return axios.create({
-    baseURL: GITHUB_API_URL,
+  const sanitized = new Error(message);
+  sanitized.status = status;
+  sanitized.statusCode = status;
+  sanitized.code = code;
+  // Preserve minimal response metadata without config/headers/Authorization
+  if (axiosError?.response) {
+    sanitized.response = {
+      status,
+      data: axiosError.response.data,
+    };
+  }
+  return sanitized;
+}
+
+function createGitHubClient(accessToken) {
+  const token = typeof accessToken === "string" ? accessToken.trim() : "";
+  if (!token) {
+    const err = new Error("GitHub access token is required");
+    err.status = 401;
+    err.statusCode = 401;
+    err.code = "GITHUB_AUTH_REQUIRED";
+    throw err;
+  }
+
+  const client = axios.create({
+    baseURL: process.env.GITHUB_API_URL || GITHUB_API_URL,
 
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
 
     timeout: 15000,
   });
+
+  client.interceptors.response.use(
+    (response) => response,
+    (error) => Promise.reject(buildSanitizedGitHubError(error))
+  );
+
+  return client;
 }
 
 
@@ -78,13 +132,15 @@ export async function exchangeCodeForToken(code) {
 
   const data = await response.json();
 
-  if (!response.ok || data.error) {
+  if (!response.ok || data.error || !data.access_token) {
     const error = new Error(
       data.error_description ||
+        data.error ||
         "Failed to exchange GitHub OAuth code."
     );
 
     error.status = 400;
+    error.statusCode = 400;
 
     throw error;
   }
@@ -270,12 +326,84 @@ export async function saveGithubAccount({
 
 
 /**
+ * Refresh an expiring GitHub OAuth access token using a refresh token.
+ */
+export async function refreshGithubAccessToken(userId, refreshToken) {
+  const response = await fetch(
+    "https://github.com/login/oauth/access_token",
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        client_id: env.github.clientId,
+        client_secret: env.github.clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+      }),
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok || data.error || !data.access_token) {
+    const error = new Error(
+      "GitHub access token has expired. Please reconnect your GitHub account."
+    );
+    error.status = 401;
+    error.statusCode = 401;
+    error.code = "GITHUB_TOKEN_EXPIRED";
+    throw error;
+  }
+
+  const encryptedAccessToken = encrypt(data.access_token);
+  const encryptedRefreshToken = data.refresh_token
+    ? encrypt(data.refresh_token)
+    : null;
+  const expiresAt = data.expires_in
+    ? new Date(Date.now() + data.expires_in * 1000)
+    : null;
+  const refreshExpiresAt = data.refresh_token_expires_in
+    ? new Date(Date.now() + data.refresh_token_expires_in * 1000)
+    : null;
+
+  await pool.query(
+    `
+    UPDATE github_accounts
+    SET
+      access_token_encrypted = $2,
+      refresh_token_encrypted = COALESCE($3, refresh_token_encrypted),
+      token_expires_at = $4,
+      refresh_token_expires_at = COALESCE($5, refresh_token_expires_at),
+      updated_at = NOW()
+    WHERE user_id = $1
+    `,
+    [
+      userId,
+      encryptedAccessToken,
+      encryptedRefreshToken,
+      expiresAt,
+      refreshExpiresAt,
+    ]
+  );
+
+  return data.access_token;
+}
+
+
+/**
  * Get decrypted GitHub access token.
  */
 export async function getGithubAccessToken(userId) {
   const result = await pool.query(
     `
-    SELECT access_token_encrypted
+    SELECT
+      access_token_encrypted,
+      refresh_token_encrypted,
+      token_expires_at,
+      refresh_token_expires_at
     FROM github_accounts
     WHERE user_id = $1
     LIMIT 1
@@ -283,15 +411,66 @@ export async function getGithubAccessToken(userId) {
     [userId]
   );
 
-  if (!result.rows[0]) {
-    throw new Error(
+  const account = result.rows[0];
+  if (!account) {
+    const error = new Error(
       "GitHub account is not connected."
     );
+    error.status = 401;
+    error.statusCode = 401;
+    error.code = "GITHUB_NOT_CONNECTED";
+    throw error;
   }
 
-  return decrypt(
-    result.rows[0].access_token_encrypted
-  );
+  const isExpired =
+    account.token_expires_at &&
+    new Date(account.token_expires_at).getTime() <= Date.now() + 60_000;
+
+  if (isExpired) {
+    const refreshExpired =
+      account.refresh_token_expires_at &&
+      new Date(account.refresh_token_expires_at).getTime() <= Date.now();
+
+    if (account.refresh_token_encrypted && !refreshExpired) {
+      let decryptedRefresh;
+      try {
+        decryptedRefresh = decrypt(account.refresh_token_encrypted);
+      } catch {
+        const error = new Error(
+          "GitHub credentials are invalid. Please reconnect your GitHub account."
+        );
+        error.status = 401;
+        error.statusCode = 401;
+        error.code = "GITHUB_TOKEN_INVALID";
+        throw error;
+      }
+      return await refreshGithubAccessToken(userId, decryptedRefresh);
+    }
+
+    const error = new Error(
+      "GitHub access token has expired. Please reconnect your GitHub account."
+    );
+    error.status = 401;
+    error.statusCode = 401;
+    error.code = "GITHUB_TOKEN_EXPIRED";
+    throw error;
+  }
+
+  try {
+    const token = decrypt(account.access_token_encrypted);
+    if (!token) {
+      throw new Error("Empty token");
+    }
+    return token;
+  } catch {
+    const error = new Error(
+      "GitHub credentials are invalid. Please reconnect your GitHub account."
+    );
+    error.status = 401;
+    error.statusCode = 401;
+    error.code = "GITHUB_TOKEN_INVALID";
+    throw error;
+  }
 }
 
 
@@ -337,22 +516,86 @@ export async function getDefaultBranch({
 
 /**
  * Get the complete Git tree recursively.
+ * Gracefully handles empty repositories (GitHub 409 Conflict).
  */
 export async function getRepositoryTree({
   accessToken,
   owner,
   repo,
   branch,
+  client,
 }) {
-  const github = createGitHubClient(accessToken);
+  if (!branch) {
+    return {
+      sha: null,
+      url: null,
+      tree: [],
+      truncated: false,
+      empty: true,
+    };
+  }
+
+  const github = client || createGitHubClient(accessToken);
+
+  try {
+    const response = await github.get(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}`,
+      {
+        params: {
+          recursive: "1",
+        },
+      }
+    );
+
+    const data = response.data || {};
+    const tree = Array.isArray(data.tree)
+      ? data.tree.map((item) => ({
+          path: item.path,
+          mode: item.mode,
+          type: item.type,
+          sha: item.sha,
+          size: item.size,
+          url: item.url,
+        }))
+      : [];
+
+    return {
+      sha: data.sha || null,
+      url: data.url || null,
+      tree,
+      truncated: Boolean(data.truncated),
+      empty: false,
+    };
+  } catch (error) {
+    const status = error.statusCode || error.status || error.response?.status;
+    if (status === 409) {
+      return {
+        sha: null,
+        url: null,
+        tree: [],
+        truncated: false,
+        empty: true,
+      };
+    }
+    throw error;
+  }
+}
+
+
+/**
+ * Read a Git blob by SHA (supports files up to 100 MB).
+ */
+export async function getRepositoryBlob({
+  accessToken,
+  owner,
+  repo,
+  sha,
+  client,
+}) {
+  const github = client || createGitHubClient(accessToken);
 
   const response = await github.get(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}`,
-    {
-      params: {
-        recursive: "1",
-      },
-    }
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(sha)}`
   );
 
   return response.data;
@@ -361,6 +604,7 @@ export async function getRepositoryTree({
 
 /**
  * Read one file from a repository.
+ * Falls back to the Git Blobs API when the Contents API omits content (e.g. >1MB files).
  */
 export async function getRepositoryFile({
   accessToken,
@@ -368,8 +612,9 @@ export async function getRepositoryFile({
   repo,
   path,
   branch,
+  client,
 }) {
-  const github = createGitHubClient(accessToken);
+  const github = client || createGitHubClient(accessToken);
 
   const cleanPath = path ? path.replace(/^\/+/, "") : "";
 
@@ -381,13 +626,122 @@ export async function getRepositoryFile({
   const response = await github.get(
     `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
     {
-      params: {
-        ref: branch,
-      },
+      params: branch ? { ref: branch } : undefined,
     }
   );
 
-  return response.data;
+  const data = response.data;
+
+  if (
+    data &&
+    !Array.isArray(data) &&
+    data.type === "file" &&
+    !data.content &&
+    data.size > 0 &&
+    data.sha
+  ) {
+    const blob = await getRepositoryBlob({
+      accessToken,
+      owner,
+      repo,
+      sha: data.sha,
+      client: github,
+    });
+
+    return {
+      ...data,
+      content: blob?.content ?? data.content,
+      encoding: blob?.encoding ?? data.encoding,
+    };
+  }
+
+  return data;
+}
+
+
+/**
+ * Fetch and decode source file contents for a list of tree items.
+ * Prefers Git Blobs API when blob SHA is available, falling back to Contents API.
+ */
+export async function fetchRepositoryFilesContent({
+  accessToken,
+  owner,
+  repo,
+  branch,
+  items = [],
+  maxFiles = 100,
+  maxFileSizeBytes = 512 * 1024,
+  concurrency = 10,
+  client,
+}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  const github = client || createGitHubClient(accessToken);
+
+  const eligible = items
+    .filter((item) => item?.path && !isBinaryExtension(item.path))
+    .filter((item) => item.size === undefined || item.size <= maxFileSizeBytes)
+    .slice(0, maxFiles);
+
+  const results = [];
+
+  for (let i = 0; i < eligible.length; i += concurrency) {
+    const batch = eligible.slice(i, i + concurrency);
+    const batchResults = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          let fileData;
+          if (item.sha) {
+            fileData = await getRepositoryBlob({
+              accessToken,
+              owner,
+              repo,
+              sha: item.sha,
+              client: github,
+            });
+          } else {
+            fileData = await getRepositoryFile({
+              accessToken,
+              owner,
+              repo,
+              path: item.path,
+              branch,
+              client: github,
+            });
+          }
+
+          const content = decodeGitHubFileContent(fileData);
+          if (content === null) {
+            return null;
+          }
+
+          return {
+            path: item.path,
+            sha: item.sha || fileData?.sha || null,
+            size: item.size ?? fileData?.size ?? Buffer.byteLength(content, "utf8"),
+            extension: getFileExtension(item.path),
+            content,
+          };
+        } catch (err) {
+          const status = err.statusCode || err.status || err.response?.status;
+          if (status === 401) {
+            throw err;
+          }
+          return null;
+        }
+      })
+    );
+
+    for (const entry of batchResults) {
+      if (entry) {
+        results.push(entry);
+      }
+    }
+  }
+
+  return results;
 }
 
 

@@ -2,24 +2,28 @@ import {
     getRepository,
     getRepositoryTree,
     getRepositoryFile,
-    searchRepositoryCode
+    searchRepositoryCode,
+    fetchRepositoryFilesContent
 } from "../github/github.service.js";
 
 import {
     isIgnoredPath,
     isImportantFile,
     isPotentialCodeFile,
-    getFileExtension
+    getFileExtension,
+    decodeGitHubFileContent
 } from "../../utils/repository.utils.js";
 
 
 /**
- * Get basic repository information.
+ * Get basic repository information and fetch actual source/config file contents.
  */
 export async function analyzeRepository({
     accessToken,
     owner,
-    repo
+    repo,
+    includeContent = true,
+    maxFiles = 100
 }) {
     const repository = await getRepository({
         accessToken,
@@ -54,35 +58,74 @@ export async function analyzeRepository({
         isPotentialCodeFile(file.path)
     );
 
+    let sourceFiles = [];
+    const contentByPath = new Map();
+
+    if (includeContent && files.length > 0) {
+        const seen = new Set();
+        const prioritized = [];
+
+        for (const file of [...importantFiles, ...codeFiles]) {
+            if (!seen.has(file.path)) {
+                seen.add(file.path);
+                prioritized.push(file);
+            }
+        }
+
+        sourceFiles = await fetchRepositoryFilesContent({
+            accessToken,
+            owner,
+            repo,
+            branch,
+            items: prioritized,
+            maxFiles
+        });
+
+        for (const sf of sourceFiles) {
+            contentByPath.set(sf.path, sf.content);
+        }
+    }
+
     return {
         repository: {
             id: repository.id,
             name: repository.name,
             fullName: repository.full_name,
-            owner: repository.owner.login,
+            owner: repository.owner?.login || owner,
             defaultBranch: branch,
             private: repository.private,
             language: repository.language,
-            description: repository.description
+            description: repository.description,
+            isEmpty: Boolean(tree?.empty)
         },
 
         statistics: {
             totalFiles: files.length,
             totalDirectories: directories.length,
-            totalCodeFiles: codeFiles.length
+            totalCodeFiles: codeFiles.length,
+            fetchedSourceFiles: sourceFiles.length
         },
 
         importantFiles: importantFiles.map((file) => ({
             path: file.path,
-            size: file.size
+            size: file.size,
+            sha: file.sha
         })),
 
-        files: files.map((file) => ({
-            path: file.path,
-            size: file.size,
-            sha: file.sha,
-            extension: getFileExtension(file.path)
-        }))
+        files: files.map((file) => {
+            const entry = {
+                path: file.path,
+                size: file.size,
+                sha: file.sha,
+                extension: getFileExtension(file.path)
+            };
+            if (contentByPath.has(file.path)) {
+                entry.content = contentByPath.get(file.path);
+            }
+            return entry;
+        }),
+
+        sourceFiles
     };
 }
 
@@ -156,20 +199,22 @@ export async function readRepositoryFile({
     }
 
     if (file.type !== "file") {
-        throw new Error("Requested path is not a file.");
+        const err = new Error("Requested path is not a file.");
+        err.statusCode = 400;
+        throw err;
     }
 
-    if (!file.content) {
+    const content = decodeGitHubFileContent(file);
+
+    if (content === null) {
         return {
             path: file.path,
+            sha: file.sha,
+            size: file.size,
             content: null,
-            message: "GitHub did not return file content."
+            message: "GitHub did not return text file content."
         };
     }
-
-    const content = Buffer
-        .from(file.content, "base64")
-        .toString("utf-8");
 
     return {
         path: file.path,
@@ -250,18 +295,24 @@ export async function detectProjectType({
 
     let projectType = "unknown";
 
-    if (has("next.config.js") || has("next.config.mjs")) {
+    if (
+        has("next.config.js") ||
+        has("next.config.mjs") ||
+        has("next.config.ts")
+    ) {
         projectType = "nextjs";
     } else if (
         has("vite.config.js") ||
-        has("vite.config.mjs")
+        has("vite.config.mjs") ||
+        has("vite.config.ts")
     ) {
         projectType = "vite";
     } else if (has("package.json")) {
         projectType = "node";
     } else if (
         has("requirements.txt") ||
-        has("pyproject.toml")
+        has("pyproject.toml") ||
+        has("setup.py")
     ) {
         projectType = "python";
     } else if (has("pom.xml")) {
@@ -278,6 +329,7 @@ export async function detectProjectType({
         projectType,
         defaultBranch: branch,
         githubLanguage: repository.language,
+        isEmpty: Boolean(tree?.empty),
         detectedFiles: {
             packageJson: has("package.json"),
             requirementsTxt: has("requirements.txt"),

@@ -4,8 +4,11 @@ import { useState, useEffect } from "react";
 
 import {
     analyzeRepository,
-    getRepositoryFiles
+    getRepositoryFiles,
+    readRepositoryFile
 } from "../lib/api";
+import CodePreviewPanel from "./preview/CodePreviewPanel";
+import { isPreviewableFile } from "../lib/previewCompiler";
 
 export default function RepositoryAnalyzer({
     owner,
@@ -16,12 +19,31 @@ export default function RepositoryAnalyzer({
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [selectedFile, setSelectedFile] = useState(null);
+    const [fileLoading, setFileLoading] = useState(false);
 
     useEffect(() => {
         setAnalysis(null);
         setFiles([]);
         setError("");
+        setSelectedFile(null);
     }, [owner, repo]);
+
+    async function handleSelectFile(filePath) {
+        try {
+            setFileLoading(true);
+            setError("");
+            const result = await readRepositoryFile(owner, repo, filePath);
+            setSelectedFile({
+                path: filePath,
+                content: result?.data?.content ?? "",
+            });
+        } catch (err) {
+            setError(err.message || "Failed to load file content.");
+        } finally {
+            setFileLoading(false);
+        }
+    }
 
     async function handleAnalyze() {
         try {
@@ -165,18 +187,64 @@ export default function RepositoryAnalyzer({
                         <h3 className="font-semibold">
                             Repository Files
                         </h3>
+                        <p className="mt-1 text-xs text-gray-500">
+                            Click any file to inspect code or open an isolated component preview.
+                        </p>
 
                         <div className="mt-2 max-h-96 overflow-auto rounded-lg border">
-                            {files.map((file) => (
-                                <div
-                                    key={file.path}
-                                    className="border-b p-3 text-sm last:border-b-0"
-                                >
-                                    {file.path}
-                                </div>
-                            ))}
+                            {files.map((file) => {
+                                const previewable = isPreviewableFile(file.path);
+                                const isActive = selectedFile?.path === file.path;
+                                return (
+                                    <button
+                                        key={file.path}
+                                        type="button"
+                                        onClick={() => handleSelectFile(file.path)}
+                                        className={`flex w-full items-center justify-between border-b p-3 text-left text-sm last:border-b-0 transition hover:bg-slate-900/40 ${
+                                            isActive ? "bg-blue-950/30 text-blue-300" : ""
+                                        }`}
+                                    >
+                                        <span className="font-mono text-xs">{file.path}</span>
+                                        {previewable && (
+                                            <span className="rounded bg-blue-950/70 px-2 py-0.5 text-[11px] text-blue-300">
+                                                Previewable
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
+
+                    {fileLoading && (
+                        <div className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-sm text-slate-400">
+                            Loading file...
+                        </div>
+                    )}
+
+                    {selectedFile && !fileLoading && (
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                                <h3 className="font-mono text-sm font-semibold">
+                                    {selectedFile.path}
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedFile(null)}
+                                    className="text-xs text-gray-400 hover:text-white"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                            <CodePreviewPanel
+                                key={selectedFile.path}
+                                initialCode={selectedFile.content}
+                                filePath={selectedFile.path}
+                                defaultTab={isPreviewableFile(selectedFile.path) ? "preview" : "code"}
+                                minHeight={400}
+                            />
+                        </div>
+                    )}
 
                 </div>
             )}

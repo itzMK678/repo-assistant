@@ -125,7 +125,15 @@ export async function githubCallback(
     }
 
     res.clearCookie(
-      "github_oauth_state"
+      "github_oauth_state",
+      {
+        httpOnly: true,
+        secure:
+          process.env.NODE_ENV ===
+          "production",
+        sameSite: "lax",
+        path: "/",
+      }
     );
 
     if (!code) {

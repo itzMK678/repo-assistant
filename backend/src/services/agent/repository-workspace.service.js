@@ -7,7 +7,7 @@ import {
     getGithubAccessToken,
     getRepository,
     getRepositoryTree,
-    getRepositoryFile,
+    fetchRepositoryFilesContent,
 } from "../github/github.service.js";
 
 import {
@@ -16,6 +16,9 @@ import {
 
 import {
     isIgnoredPath,
+    isImportantFile,
+    isPotentialCodeFile,
+    decodeGitHubFileContent,
 } from "../../utils/repository.utils.js";
 
 const MAX_REPO_FILES = 300;
@@ -61,14 +64,19 @@ export async function prepareRepositoryWorkspace({
         path.join(os.tmpdir(), `repoassistant-agent-${sessionId}-`)
     );
 
-    // If initial files were provided, write them
+    // If initial files were provided, write them (decoding Base64 if needed)
     if (Array.isArray(initialFiles) && initialFiles.length > 0) {
         for (const file of initialFiles) {
             if (file?.path) {
+                const content =
+                    file.encoding === "base64"
+                        ? decodeGitHubFileContent(file) ?? ""
+                        : file.content ?? "";
+
                 await writeWorkspaceFile({
                     workspacePath: targetDir,
                     filePath: file.path,
-                    content: file.content ?? "",
+                    content,
                 });
             }
         }
@@ -83,8 +91,11 @@ export async function prepareRepositoryWorkspace({
         if (!token && userId) {
             try {
                 token = await getGithubAccessToken(userId);
-            } catch {
+            } catch (err) {
                 // Token not found or not authenticated
+                if (err.statusCode === 401) {
+                    console.warn("GitHub authentication unavailable for workspace:", err.message);
+                }
             }
         }
 
@@ -109,47 +120,41 @@ export async function prepareRepositoryWorkspace({
                     (item) => item.type === "blob" && !isIgnoredPath(item.path)
                 );
 
-                if (blobs.length > MAX_REPO_FILES) {
+                // Prioritize config/important files and source code files first
+                const prioritizedBlobs = [
+                    ...blobs.filter((item) => isImportantFile(item.path)),
+                    ...blobs.filter((item) => !isImportantFile(item.path) && isPotentialCodeFile(item.path)),
+                    ...blobs.filter((item) => !isImportantFile(item.path) && !isPotentialCodeFile(item.path)),
+                ];
+
+                if (prioritizedBlobs.length > MAX_REPO_FILES) {
                     console.warn(
-                        `Repository ${owner}/${repo} has ${blobs.length} files; loading first ${MAX_REPO_FILES} into workspace.`
+                        `Repository ${owner}/${repo} has ${prioritizedBlobs.length} files; loading first ${MAX_REPO_FILES} into workspace.`
                     );
                 }
 
-                const itemsToFetch = blobs.slice(0, MAX_REPO_FILES);
+                const fetchedFiles = await fetchRepositoryFilesContent({
+                    accessToken: token,
+                    owner,
+                    repo,
+                    branch,
+                    items: prioritizedBlobs,
+                    maxFiles: MAX_REPO_FILES,
+                    concurrency: FETCH_CONCURRENCY,
+                });
 
-                for (let i = 0; i < itemsToFetch.length; i += FETCH_CONCURRENCY) {
-                    const batch = itemsToFetch.slice(i, i + FETCH_CONCURRENCY);
-                    await Promise.all(
-                        batch.map(async (item) => {
-                            try {
-                                const fileData = await getRepositoryFile({
-                                    accessToken: token,
-                                    owner,
-                                    repo,
-                                    path: item.path,
-                                    branch,
-                                });
-
-                                let content = "";
-                                if (fileData.encoding === "base64" && fileData.content) {
-                                    content = Buffer.from(fileData.content, "base64").toString("utf8");
-                                } else if (typeof fileData.content === "string") {
-                                    content = fileData.content;
-                                }
-
-                                await writeWorkspaceFile({
-                                    workspacePath: targetDir,
-                                    filePath: item.path,
-                                    content,
-                                });
-                            } catch {
-                                // Skip binary or inaccessible files
-                            }
-                        })
-                    );
+                for (const file of fetchedFiles) {
+                    await writeWorkspaceFile({
+                        workspacePath: targetDir,
+                        filePath: file.path,
+                        content: file.content,
+                    });
                 }
             } catch (err) {
                 console.error("Failed to fetch repository files from GitHub:", err.message);
+                if (err.statusCode === 401 || err.status === 401) {
+                    throw err;
+                }
             }
         }
     }

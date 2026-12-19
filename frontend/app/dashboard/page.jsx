@@ -28,6 +28,13 @@ export default function DashboardPage() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Link
+              href="/dashboard/preview"
+              className="inline-flex items-center rounded-lg border border-blue-700/60 bg-blue-950/60 px-4 py-2 text-sm font-medium text-blue-300 shadow-sm transition hover:bg-blue-900/60 hover:text-white"
+            >
+              Component Preview
+            </Link>
+
+            <Link
               href="/dashboard/git"
               className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500"
             >

@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
+import { decodeGitHubFileContent } from "../../utils/repository.utils.js";
 
 function normalizeRelativePath(filePath) {
     const normalized = path.posix.normalize(
@@ -48,9 +49,14 @@ export async function createWorkspace(files = []) {
             recursive: true,
         });
 
+        const content =
+            file.encoding === "base64"
+                ? decodeGitHubFileContent(file) ?? ""
+                : file.content ?? "";
+
         await fs.writeFile(
             destination,
-            file.content ?? "",
+            content,
             "utf8"
         );
     }

@@ -37,6 +37,12 @@ export async function runDockerCommand({
 
             WorkingDir: "/workspace",
 
+            Env: [
+                "HOME=/tmp",
+                "npm_config_cache=/tmp/.npm",
+                "npm_config_update_notifier=false",
+            ],
+
             Cmd: [
                 "sh",
                 "-lc",
@@ -99,12 +105,13 @@ async function waitForContainer(
     timeoutMs
 ) {
     let timedOut = false;
+    let timer = null;
 
     const waitPromise = container.wait();
 
     const timeoutPromise = new Promise(
         (resolve) => {
-            setTimeout(() => {
+            timer = setTimeout(() => {
                 timedOut = true;
                 resolve({
                     StatusCode: 124,
@@ -117,6 +124,10 @@ async function waitForContainer(
         waitPromise,
         timeoutPromise,
     ]);
+
+    if (timer) {
+        clearTimeout(timer);
+    }
 
     if (timedOut) {
         try {
