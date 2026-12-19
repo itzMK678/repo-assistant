@@ -1,8 +1,11 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import ComponentPreview from "./ComponentPreview";
-import { detectPreviewMode } from "@/lib/previewCompiler";
+import {
+  detectPreviewMode,
+  detectProjectEntry,
+} from "@/lib/previewCompiler";
 
 export default function CodePreviewPanel({
   initialCode = "",
@@ -10,13 +13,21 @@ export default function CodePreviewPanel({
   onCodeChange,
   filePath = "",
   allFiles = [],
+  workspaceFiles = [],
+  workspaceAssets = [],
+  previewScope = "component", // "site" | "component"
+  activeRoute: controlledRoute,
+  onRouteChange,
   diffNode = null,
   defaultTab = "code",
   minHeight = 440,
   readOnly = false,
 }) {
   const [internalCode, setInternalCode] = useState(initialCode);
+  const [internalRoute, setInternalRoute] = useState("/");
   const code = controlledCode !== undefined ? controlledCode : internalCode;
+  const activeRoute =
+    controlledRoute !== undefined ? controlledRoute : internalRoute;
 
   const availableTabs = diffNode
     ? [
@@ -37,13 +48,33 @@ export default function CodePreviewPanel({
   const [refreshKey, setRefreshKey] = useState(0);
   const tabIdPrefix = useId();
 
-  const detectedMode = detectPreviewMode(code, filePath);
+  const filesForSite = workspaceFiles.length > 0 ? workspaceFiles : allFiles;
+  const projectInfo = useMemo(
+    () =>
+      previewScope === "site" ? detectProjectEntry(filesForSite) : null,
+    [previewScope, filesForSite]
+  );
+
+  const detectedMode =
+    previewScope === "site" && projectInfo
+      ? projectInfo.frameworkLabel
+      : detectPreviewMode(code, filePath) === "html"
+      ? "HTML/CSS"
+      : "React/JSX";
 
   function updateCode(next) {
     if (onCodeChange) {
       onCodeChange(next);
     } else {
       setInternalCode(next);
+    }
+  }
+
+  function handleRouteSelect(nextRoute) {
+    if (onRouteChange) {
+      onRouteChange(nextRoute);
+    } else {
+      setInternalRoute(nextRoute);
     }
   }
 
@@ -57,6 +88,7 @@ export default function CodePreviewPanel({
   }
 
   const showPreviewControls = activeTab === "preview" || activeTab === "split";
+  const routes = projectInfo?.routes || [];
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
@@ -64,7 +96,7 @@ export default function CodePreviewPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
         <div
           role="tablist"
-          aria-label="Component view modes"
+          aria-label="Preview view modes"
           className="flex items-center gap-1 rounded-lg bg-slate-950 p-1"
         >
           {availableTabs.map((tab, index) => {
@@ -93,8 +125,23 @@ export default function CodePreviewPanel({
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded bg-slate-800 px-2 py-1 font-mono text-[11px] text-slate-300">
-            {detectedMode === "html" ? "HTML/CSS" : "React/JSX"}
+            {detectedMode}
           </span>
+
+          {showPreviewControls && routes.length > 1 && (
+            <select
+              aria-label="Preview route"
+              value={activeRoute}
+              onChange={(e) => handleRouteSelect(e.target.value)}
+              className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-blue-300 outline-none focus:border-blue-500"
+            >
+              {routes.map((r) => (
+                <option key={r.route} value={r.route}>
+                  {r.route}
+                </option>
+              ))}
+            </select>
+          )}
 
           {showPreviewControls && (
             <>
@@ -137,7 +184,7 @@ export default function CodePreviewPanel({
               <button
                 type="button"
                 onClick={() => setRefreshKey((k) => k + 1)}
-                title="Reload isolated preview"
+                title="Reload preview"
                 className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
               >
                 ↻ Refresh
@@ -165,7 +212,7 @@ export default function CodePreviewPanel({
           className="bg-slate-950"
         >
           <textarea
-            aria-label="Component source code"
+            aria-label="Source code"
             value={code}
             readOnly={readOnly}
             onChange={(e) => updateCode(e.target.value)}
@@ -186,6 +233,11 @@ export default function CodePreviewPanel({
             code={code}
             filePath={filePath}
             allFiles={allFiles}
+            workspaceFiles={workspaceFiles}
+            workspaceAssets={workspaceAssets}
+            previewScope={previewScope}
+            activeRoute={activeRoute}
+            onRouteChange={handleRouteSelect}
             viewport={viewport}
             tailwindMode={tailwindMode}
             refreshKey={refreshKey}
@@ -202,7 +254,7 @@ export default function CodePreviewPanel({
         >
           <div className="bg-slate-950">
             <textarea
-              aria-label="Component source code"
+              aria-label="Source code"
               value={code}
               readOnly={readOnly}
               onChange={(e) => updateCode(e.target.value)}
@@ -216,6 +268,11 @@ export default function CodePreviewPanel({
               code={code}
               filePath={filePath}
               allFiles={allFiles}
+              workspaceFiles={workspaceFiles}
+              workspaceAssets={workspaceAssets}
+              previewScope={previewScope}
+              activeRoute={activeRoute}
+              onRouteChange={handleRouteSelect}
               viewport={viewport}
               tailwindMode={tailwindMode}
               refreshKey={refreshKey}

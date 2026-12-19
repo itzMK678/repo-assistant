@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildPreviewDocument } from "@/lib/previewCompiler";
+import {
+  buildPreviewDocument,
+  buildSitePreviewDocument,
+} from "@/lib/previewCompiler";
 
 const VIEWPORT_WIDTHS = {
   full: "100%",
@@ -13,6 +16,11 @@ export default function ComponentPreview({
   code = "",
   filePath = "",
   allFiles = [],
+  workspaceFiles = [],
+  workspaceAssets = [],
+  previewScope = "component", // "site" | "component"
+  activeRoute = "/",
+  onRouteChange,
   viewport = "full",
   tailwindMode = "auto",
   refreshKey = 0,
@@ -21,6 +29,10 @@ export default function ComponentPreview({
   const iframeRef = useRef(null);
   const [debouncedCode, setDebouncedCode] = useState(code);
   const [runtimeErrorState, setRuntimeErrorState] = useState(null);
+  const [runtimeMissingState, setRuntimeMissingState] = useState({
+    forKey: "",
+    items: [],
+  });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -30,43 +42,85 @@ export default function ComponentPreview({
   }, [code]);
 
   const compiled = useMemo(() => {
+    const filesForSite = workspaceFiles.length > 0 ? workspaceFiles : allFiles;
+    if (previewScope === "site" && filesForSite.length > 0) {
+      return buildSitePreviewDocument({
+        workspaceFiles: filesForSite,
+        workspaceAssets,
+        activeRoute,
+        tailwindMode,
+      });
+    }
     return buildPreviewDocument({
       code: debouncedCode,
       filePath,
-      allFiles,
+      allFiles: filesForSite,
+      workspaceAssets,
       tailwindMode,
+      activeRoute,
     });
-  }, [debouncedCode, filePath, allFiles, tailwindMode]);
+  }, [
+    previewScope,
+    workspaceFiles,
+    workspaceAssets,
+    activeRoute,
+    debouncedCode,
+    filePath,
+    allFiles,
+    tailwindMode,
+  ]);
 
-  const previewKey = `${refreshKey}:${compiled.mode}:${compiled.html.length}:${compiled.html}`;
+  const previewKey = `${refreshKey}:${previewScope}:${activeRoute}:${compiled.mode}:${compiled.html.length}`;
 
   useEffect(() => {
     function handleMessage(event) {
       if (event.source !== iframeRef.current?.contentWindow) return;
       const data = event.data;
-      if (
-        data &&
-        typeof data === "object" &&
-        data.type === "repoassistant-preview-error"
-      ) {
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "repoassistant-preview-error") {
         setRuntimeErrorState({
           forKey: previewKey,
           error: {
             title: data.title || "Runtime Error",
-            message: data.message || "Failed to render component.",
+            message: data.message || "Failed to render preview.",
             stack: data.stack || "",
           },
         });
+      } else if (data.type === "repoassistant-preview-missing-asset") {
+        const src = String(data.src || "").trim();
+        if (src) {
+          setRuntimeMissingState((prev) => {
+            const existing = prev.forKey === previewKey ? prev.items : [];
+            if (existing.includes(src)) return prev;
+            return { forKey: previewKey, items: [...existing, src] };
+          });
+        }
+      } else if (data.type === "repoassistant-preview-navigate") {
+        if (onRouteChange && typeof data.route === "string") {
+          onRouteChange(data.route);
+        }
       }
     }
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [previewKey]);
+  }, [previewKey, onRouteChange]);
 
   const runtimeError =
     runtimeErrorState?.forKey === previewKey ? runtimeErrorState.error : null;
   const activeError = compiled.compileError || runtimeError;
+
+  const missingAssets = useMemo(() => {
+    const set = new Set(compiled.missingAssets || []);
+    if (runtimeMissingState.forKey === previewKey) {
+      for (const item of runtimeMissingState.items) {
+        set.add(item);
+      }
+    }
+    return Array.from(set);
+  }, [compiled.missingAssets, runtimeMissingState, previewKey]);
+
   const frameWidth = VIEWPORT_WIDTHS[viewport] || "100%";
 
   return (
@@ -74,6 +128,16 @@ export default function ComponentPreview({
       className="relative w-full overflow-hidden bg-black"
       style={{ minHeight: `${minHeight}px` }}
     >
+      {missingAssets.length > 0 && !activeError && (
+        <div
+          role="status"
+          className="border-b border-amber-800/70 bg-amber-950/60 px-4 py-2 text-xs text-amber-200"
+        >
+          <span className="font-semibold">Missing image asset(s):</span>{" "}
+          <span className="font-mono">{missingAssets.join(", ")}</span>
+        </div>
+      )}
+
       {activeError ? (
         <div
           role="alert"
@@ -110,12 +174,14 @@ export default function ComponentPreview({
       ) : (
         <div className="flex w-full justify-center bg-black">
           <iframe
-            key={`${refreshKey}-${compiled.mode}`}
+            key={previewKey}
             ref={iframeRef}
             title={
-              filePath
-                ? `Isolated preview of ${filePath}`
-                : "Isolated component preview"
+              previewScope === "site"
+                ? `Full website preview (${activeRoute})`
+                : filePath
+                ? `Preview of ${filePath}`
+                : "Component preview"
             }
             sandbox="allow-scripts"
             srcDoc={compiled.html}

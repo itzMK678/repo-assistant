@@ -19,7 +19,86 @@ import {
 } from "./workspace.service.js";
 
 const MAX_SNAPSHOT_FILE_BYTES = 512 * 1024;
+const MAX_ASSET_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_TOTAL_ASSETS_BYTES = 8 * 1024 * 1024;
+const MAX_PREVIEW_TEXT_FILES = 200;
 const SKIP_DIRS = new Set([".git", "node_modules", ".next", "dist", "build"]);
+
+const IMAGE_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+};
+
+const TEXT_EXTENSIONS = new Set([
+    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
+    ".css", ".scss", ".sass", ".html", ".htm",
+    ".json", ".md", ".svg",
+]);
+
+async function collectWorkspacePreviewBundle(rootDir) {
+    const workspaceFiles = [];
+    const workspaceAssets = [];
+    let totalAssetBytes = 0;
+
+    async function walk(currentDir) {
+        let entries;
+        try {
+            entries = await fs.readdir(currentDir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+
+        for (const entry of entries) {
+            if (SKIP_DIRS.has(entry.name)) continue;
+
+            const fullPath = path.join(currentDir, entry.name);
+            if (entry.isDirectory()) {
+                await walk(fullPath);
+            } else if (entry.isFile()) {
+                try {
+                    const rel = path.relative(rootDir, fullPath).replaceAll("\\", "/");
+                    const ext = path.extname(entry.name).toLowerCase();
+                    const stat = await fs.stat(fullPath);
+
+                    if (IMAGE_MIME_TYPES[ext]) {
+                        if (
+                            stat.size <= MAX_ASSET_FILE_BYTES &&
+                            totalAssetBytes + stat.size <= MAX_TOTAL_ASSETS_BYTES
+                        ) {
+                            const buf = await fs.readFile(fullPath);
+                            workspaceAssets.push({
+                                path: rel,
+                                mimeType: IMAGE_MIME_TYPES[ext],
+                                dataUrl: `data:${IMAGE_MIME_TYPES[ext]};base64,${buf.toString("base64")}`,
+                            });
+                            totalAssetBytes += stat.size;
+                        }
+                    }
+
+                    if (
+                        TEXT_EXTENSIONS.has(ext) &&
+                        stat.size <= MAX_SNAPSHOT_FILE_BYTES &&
+                        workspaceFiles.length < MAX_PREVIEW_TEXT_FILES
+                    ) {
+                        const content = await fs.readFile(fullPath, "utf8");
+                        workspaceFiles.push({ path: rel, content });
+                    }
+                } catch {
+                    // Skip unreadable files
+                }
+            }
+        }
+    }
+
+    await walk(rootDir);
+    return { workspaceFiles, workspaceAssets };
+}
 
 async function snapshotWorkspaceFiles(rootDir) {
     const snapshots = new Map();
@@ -188,6 +267,9 @@ export async function runAgent({
         }
     }
 
+    const { workspaceFiles, workspaceAssets } =
+        await collectWorkspacePreviewBundle(workspacePath);
+
     return {
         sessionId,
         success:
@@ -195,6 +277,8 @@ export async function runAgent({
         result,
         changedFiles,
         files: filesWithContent,
+        workspaceFiles,
+        workspaceAssets,
         toolResults:
             context.toolResults,
         workspacePath,
