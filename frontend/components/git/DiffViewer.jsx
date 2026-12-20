@@ -1,8 +1,5 @@
 "use client";
 
-import CodePreviewPanel from "@/components/preview/CodePreviewPanel";
-import { isPreviewableFile } from "@/lib/previewCompiler";
-
 function groupDiffSegments(lines = []) {
   const segments = [];
 
@@ -89,14 +86,6 @@ export default function DiffViewer({ files = [] }) {
     <div className="space-y-5">
       {files.map((file) => {
         const segments = groupDiffSegments(file.lines || []);
-        const canPreview =
-          file.status !== "deleted" &&
-          typeof file.content === "string" &&
-          isPreviewableFile(file.path);
-
-        const diffContent = (
-          <DiffSegments filePath={file.path} segments={segments} />
-        );
 
         return (
           <section
@@ -105,32 +94,16 @@ export default function DiffViewer({ files = [] }) {
           >
             <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-3 font-mono text-sm text-white">
               <span>{file.path}</span>
-              <div className="flex items-center gap-2">
-                {canPreview && (
-                  <span className="rounded bg-blue-950/70 border border-blue-800/60 px-2 py-0.5 text-[11px] font-sans text-blue-300">
-                    Previewable
-                  </span>
-                )}
-                {file.status && (
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                    {file.status}
-                  </span>
-                )}
-              </div>
+              {file.status && (
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                  {file.status}
+                </span>
+              )}
             </div>
 
-            {canPreview ? (
-              <CodePreviewPanel
-                initialCode={file.content}
-                filePath={file.path}
-                allFiles={files}
-                diffNode={diffContent}
-                defaultTab="diff"
-                minHeight={360}
-              />
-            ) : (
-              <div className="bg-black p-4">{diffContent}</div>
-            )}
+            <div className="bg-black p-4">
+              <DiffSegments filePath={file.path} segments={segments} />
+            </div>
           </section>
         );
       })}

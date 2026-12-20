@@ -7,8 +7,6 @@ import {
     getRepositoryFiles,
     readRepositoryFile
 } from "../lib/api";
-import CodePreviewPanel from "./preview/CodePreviewPanel";
-import { isPreviewableFile } from "../lib/previewCompiler";
 
 export default function RepositoryAnalyzer({
     owner,
@@ -181,12 +179,11 @@ export default function RepositoryAnalyzer({
                             Repository Files
                         </h3>
                         <p className="mt-1 text-xs text-gray-500">
-                            Click any file to inspect code or open an isolated component preview.
+                            Click any file to inspect its code.
                         </p>
 
                         <div className="mt-2 max-h-96 overflow-auto rounded-lg border">
                             {files.map((file) => {
-                                const previewable = isPreviewableFile(file.path);
                                 const isActive = selectedFile?.path === file.path;
                                 return (
                                     <button
@@ -198,11 +195,6 @@ export default function RepositoryAnalyzer({
                                         }`}
                                     >
                                         <span className="font-mono text-xs">{file.path}</span>
-                                        {previewable && (
-                                            <span className="rounded bg-blue-950/70 px-2 py-0.5 text-[11px] text-blue-300">
-                                                Previewable
-                                            </span>
-                                        )}
                                     </button>
                                 );
                             })}
@@ -229,13 +221,9 @@ export default function RepositoryAnalyzer({
                                     Close
                                 </button>
                             </div>
-                            <CodePreviewPanel
-                                key={selectedFile.path}
-                                initialCode={selectedFile.content}
-                                filePath={selectedFile.path}
-                                defaultTab={isPreviewableFile(selectedFile.path) ? "preview" : "code"}
-                                minHeight={400}
-                            />
+                            <pre className="max-h-[420px] overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                                {selectedFile.content}
+                            </pre>
                         </div>
                     )}
 

@@ -4,10 +4,7 @@ import { useMemo, useState } from "react";
 import { runAgentTask, publishChanges } from "../lib/api";
 import DiffViewer from "./git/DiffViewer";
 import CodePreviewPanel from "./preview/CodePreviewPanel";
-import {
-  detectProjectEntry,
-  isPreviewableFile,
-} from "../lib/previewCompiler";
+import { detectProjectEntry } from "../lib/previewCompiler";
 
 export default function AgentTaskRunner({ repository }) {
   const [task, setTask] = useState("");
@@ -16,8 +13,8 @@ export default function AgentTaskRunner({ repository }) {
   const [agentResult, setAgentResult] = useState(null);
   const [error, setError] = useState("");
   const [showDiff, setShowDiff] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [openTools, setOpenTools] = useState(false);
-  const [selectedPreviewPath, setSelectedPreviewPath] = useState("__SITE__");
   const [activeRoute, setActiveRoute] = useState("/");
 
   // Approval & Publishing state
@@ -54,46 +51,24 @@ export default function AgentTaskRunner({ repository }) {
 
   const hasFullSitePreview = Boolean(projectEntry?.entryFile);
 
-  const previewableFiles = useMemo(() => {
-    return (agentResult?.files || []).filter(
-      (f) =>
-        f.status !== "deleted" &&
-        typeof f.content === "string" &&
-        isPreviewableFile(f.path)
-    );
-  }, [agentResult]);
-
-  const isSiteMode =
-    hasFullSitePreview &&
-    (selectedPreviewPath === "__SITE__" || !selectedPreviewPath);
-
-  const activePreviewFile = useMemo(() => {
-    if (previewableFiles.length === 0) return null;
-    return (
-      previewableFiles.find((f) => f.path === selectedPreviewPath) ||
-      previewableFiles[0]
-    );
-  }, [previewableFiles, selectedPreviewPath]);
-
   const activeCodeFile = useMemo(() => {
-    if (!isSiteMode) return activePreviewFile;
     const targetPath =
       projectEntry.routes?.find((r) => r.route === activeRoute)?.path ||
       projectEntry.entryFile;
     return (
       workspaceFiles.find(
         (f) => f.path?.replaceAll("\\", "/") === targetPath
-      ) || activePreviewFile
+      ) || null
     );
-  }, [isSiteMode, activePreviewFile, projectEntry, activeRoute, workspaceFiles]);
+  }, [projectEntry, activeRoute, workspaceFiles]);
 
   function handleRejectChanges() {
     if (typeof window !== "undefined") {
       localStorage.removeItem("repoassistant_active_task");
     }
     setAgentResult(null);
-    setSelectedPreviewPath("__SITE__");
     setActiveRoute("/");
+    setShowPreview(false);
     setShowDiff(false);
     setOpenTools(false);
     setPublishSuccess(null);
@@ -147,16 +122,8 @@ export default function AgentTaskRunner({ repository }) {
           ? response.result.workspaceFiles
           : response.result.files || [];
       const nextProject = detectProjectEntry(nextSiteFiles);
-      const firstPreview = (response.result.files || []).find(
-        (f) =>
-          f.status !== "deleted" &&
-          typeof f.content === "string" &&
-          isPreviewableFile(f.path)
-      );
-      setSelectedPreviewPath(
-        nextProject.entryFile ? "__SITE__" : firstPreview?.path || ""
-      );
       setActiveRoute(nextProject.routes?.[0]?.route || "/");
+      setShowPreview(Boolean(nextProject.entryFile));
       setStatus(response.result.success ? "completed" : "failed");
 
       // Save to localStorage for Git Workflow pages (exclude heavy binary assets if quota is tight)
@@ -340,77 +307,23 @@ export default function AgentTaskRunner({ repository }) {
             </p>
           </div>
 
-          {/* Full Website Preview (defaults to complete app entry point) */}
-          {(hasFullSitePreview || activePreviewFile) && (
-            <div className="space-y-3 rounded-xl border border-blue-900/50 bg-slate-950 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-semibold text-white">
-                    {isSiteMode
-                      ? `Live Website Preview (${projectEntry.frameworkLabel})`
-                      : `File Preview: ${activePreviewFile?.path || ""}`}
-                  </h4>
-                  <p className="text-xs text-slate-400">
-                    {isSiteMode
-                      ? `Rendering full site from ${projectEntry.entryFile} with ${workspaceAssets.length} bundled image asset(s).`
-                      : "Showing single file preview."}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {hasFullSitePreview && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPreviewPath("__SITE__")}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
-                        isSiteMode
-                          ? "border-blue-500 bg-blue-950/70 text-blue-300"
-                          : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-                      }`}
-                    >
-                      Full Website
-                    </button>
-                  )}
-                  {previewableFiles.map((file) => (
-                    <button
-                      key={file.path}
-                      type="button"
-                      onClick={() => setSelectedPreviewPath(file.path)}
-                      className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition ${
-                        !isSiteMode && activePreviewFile?.path === file.path
-                          ? "border-blue-500 bg-blue-950/70 text-blue-300"
-                          : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-                      }`}
-                    >
-                      {file.path}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <CodePreviewPanel
-                key={
-                  isSiteMode
-                    ? `site:${activeRoute}:${workspaceFiles.length}`
-                    : activePreviewFile?.path
-                }
-                initialCode={activeCodeFile?.content || ""}
-                filePath={activeCodeFile?.path || projectEntry.entryFile || ""}
-                allFiles={agentResult.files || []}
-                workspaceFiles={workspaceFiles}
-                workspaceAssets={workspaceAssets}
-                previewScope={isSiteMode ? "site" : "component"}
-                activeRoute={activeRoute}
-                onRouteChange={setActiveRoute}
-                defaultTab="preview"
-                minHeight={520}
-              />
-            </div>
-          )}
-
-          {/* Action Row: Diff Inspection & Permission to Push */}
+          {/* Action Row: Whole-Project Preview, Diff Inspection & Approve/Reject */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
             <div className="flex flex-wrap items-center gap-3">
+              {hasFullSitePreview && (
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((v) => !v)}
+                  className={`rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+                    showPreview
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-blue-700/70 bg-blue-950/60 text-blue-300 hover:bg-blue-900/60 hover:text-white"
+                  }`}
+                >
+                  {showPreview ? "Hide Project Preview" : "👁 Preview Whole Project"}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowDiff(!showDiff)}
@@ -488,6 +401,34 @@ export default function AgentTaskRunner({ repository }) {
                   </a>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Single Whole-Project Preview */}
+          {showPreview && hasFullSitePreview && (
+            <div className="space-y-3 rounded-xl border border-blue-900/50 bg-slate-950 p-4">
+              <div>
+                <h4 className="text-sm font-semibold text-white">
+                  Live Project Preview ({projectEntry.frameworkLabel})
+                </h4>
+                <p className="text-xs text-slate-400">
+                  Rendering whole project from {projectEntry.entryFile} with {workspaceAssets.length} bundled image asset(s).
+                </p>
+              </div>
+
+              <CodePreviewPanel
+                key={`site:${activeRoute}:${workspaceFiles.length}`}
+                initialCode={activeCodeFile?.content || ""}
+                filePath={activeCodeFile?.path || projectEntry.entryFile || ""}
+                allFiles={agentResult.files || []}
+                workspaceFiles={workspaceFiles}
+                workspaceAssets={workspaceAssets}
+                previewScope="site"
+                activeRoute={activeRoute}
+                onRouteChange={setActiveRoute}
+                defaultTab="preview"
+                minHeight={520}
+              />
             </div>
           )}
 
