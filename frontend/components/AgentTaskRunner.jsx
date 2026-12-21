@@ -310,19 +310,17 @@ export default function AgentTaskRunner({ repository }) {
           {/* Action Row: Whole-Project Preview, Diff Inspection & Approve/Reject */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
             <div className="flex flex-wrap items-center gap-3">
-              {hasFullSitePreview && (
-                <button
-                  type="button"
-                  onClick={() => setShowPreview((v) => !v)}
-                  className={`rounded-lg border px-4 py-2 text-xs font-semibold transition ${
-                    showPreview
-                      ? "border-blue-500 bg-blue-600 text-white"
-                      : "border-blue-700/70 bg-blue-950/60 text-blue-300 hover:bg-blue-900/60 hover:text-white"
-                  }`}
-                >
-                  {showPreview ? "Hide Project Preview" : "👁 Preview Whole Project"}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowPreview((v) => !v)}
+                className={`rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+                  showPreview
+                    ? "border-blue-500 bg-blue-600 text-white"
+                    : "border-blue-700/70 bg-blue-950/60 text-blue-300 hover:bg-blue-900/60 hover:text-white"
+                }`}
+              >
+                {showPreview ? "Hide Project Preview" : "👁 Preview Whole Project"}
+              </button>
 
               <button
                 type="button"
@@ -405,14 +403,16 @@ export default function AgentTaskRunner({ repository }) {
           )}
 
           {/* Single Whole-Project Preview */}
-          {showPreview && hasFullSitePreview && (
+          {showPreview && (
             <div className="space-y-3 rounded-xl border border-blue-900/50 bg-slate-950 p-4">
               <div>
                 <h4 className="text-sm font-semibold text-white">
                   Live Project Preview ({projectEntry.frameworkLabel})
                 </h4>
                 <p className="text-xs text-slate-400">
-                  Rendering whole project from {projectEntry.entryFile} with {workspaceAssets.length} bundled image asset(s).
+                  {hasFullSitePreview
+                    ? `Rendering whole project from ${projectEntry.entryFile} with ${workspaceAssets.length} bundled image asset(s).`
+                    : "No standard entry file detected (e.g. App.jsx, app/page.jsx, index.html)."}
                 </p>
               </div>
 
