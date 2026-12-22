@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import CodePreviewPanel from "@/components/preview/CodePreviewPanel";
 import { isPreviewableFile } from "@/lib/previewCompiler";
+import { getPreviewAssets } from "@/lib/api";
 
 const EMPTY_SUBSCRIBE = () => () => {};
 
@@ -187,20 +188,72 @@ export default function ComponentPreviewPage() {
     () => ""
   );
 
-  const agentFiles = useMemo(() => {
-    if (!storedTaskRaw) return [];
+  const parsedTask = useMemo(() => {
+    if (!storedTaskRaw) {
+      return { sessionId: "", agentFiles: [], workspaceFiles: [] };
+    }
     try {
       const parsed = JSON.parse(storedTaskRaw);
-      return (parsed?.result?.files || []).filter(
+      const result = parsed?.result || {};
+      const agentFiles = (result.files || []).filter(
         (f) =>
           f.status !== "deleted" &&
           typeof f.content === "string" &&
           isPreviewableFile(f.path)
       );
+      const workspaceFiles =
+        Array.isArray(result.workspaceFiles) && result.workspaceFiles.length > 0
+          ? result.workspaceFiles
+          : agentFiles;
+      return {
+        sessionId: result.sessionId || "",
+        agentFiles,
+        workspaceFiles,
+      };
     } catch {
-      return [];
+      return { sessionId: "", agentFiles: [], workspaceFiles: [] };
     }
   }, [storedTaskRaw]);
+
+  const { sessionId, agentFiles, workspaceFiles } = parsedTask;
+
+  const [assetState, setAssetState] = useState({
+    forSessionId: "",
+    assets: [],
+  });
+
+  useEffect(() => {
+    if (!sessionId) return;
+
+    let cancelled = false;
+    console.log(`[PREVIEW-ASSETS] Stage 4 (ComponentPreviewPage): fetching for sessionId=${sessionId}`);
+    getPreviewAssets(sessionId)
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res?.data?.assets)) {
+          console.log(
+            `[PREVIEW-ASSETS] Stage 4b (ComponentPreviewPage): loaded ${res.data.assets.length} asset(s)`,
+            res.data.assets.map((a) => a.path)
+          );
+          setAssetState({ forSessionId: sessionId, assets: res.data.assets });
+        }
+      })
+      .catch((err) => {
+        console.warn(
+          `[PREVIEW-ASSETS] Stage 4b (ComponentPreviewPage): fetch failed for sessionId=${sessionId}`,
+          err?.message || err
+        );
+        if (!cancelled) {
+          setAssetState({ forSessionId: sessionId, assets: [] });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const workspaceAssets =
+    assetState.forSessionId === sessionId ? assetState.assets : [];
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white md:p-8">
@@ -275,6 +328,8 @@ export default function ComponentPreviewPage() {
           onCodeChange={setCode}
           filePath={filePath}
           allFiles={agentFiles}
+          workspaceFiles={workspaceFiles}
+          workspaceAssets={workspaceAssets}
           defaultTab="split"
           minHeight={540}
         />
@@ -282,3 +337,5 @@ export default function ComponentPreviewPage() {
     </main>
   );
 }
+
+

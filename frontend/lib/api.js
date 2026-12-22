@@ -69,6 +69,14 @@ export async function readRepositoryFile(owner, repo, path) {
   );
 }
 
+export async function getRepositoryAssets(owner, repo) {
+  return apiFetch(
+    `${repoBasePath(owner, repo)}/assets`,
+    {},
+    "Failed to load repository image assets."
+  );
+}
+
 export async function searchRepository(owner, repo, query) {
   return apiFetch(
     `${repoBasePath(owner, repo)}/search?q=${encodeURIComponent(query)}`,
@@ -94,6 +102,14 @@ export async function runAgentTask({ task, repository, files }) {
       files,
     }),
   });
+}
+
+export async function getPreviewAssets(sessionId) {
+  return apiFetch(
+    `/api/agent/preview-assets/${encodeURIComponent(sessionId)}`,
+    {},
+    "Failed to load preview assets."
+  );
 }
 
 export async function publishChanges({

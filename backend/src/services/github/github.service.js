@@ -745,6 +745,106 @@ export async function fetchRepositoryFilesContent({
 }
 
 
+const PREVIEW_IMAGE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "avif",
+]);
+
+/**
+ * Fetch binary image assets from a GitHub repository as raw Buffers
+ * so they can be written cleanly into the temporary agent workspace.
+ */
+export async function fetchRepositoryImageAssets({
+  accessToken,
+  owner,
+  repo,
+  branch,
+  items = [],
+  maxAssets = 60,
+  maxAssetSizeBytes = 2 * 1024 * 1024,
+  maxTotalBytes = 8 * 1024 * 1024,
+  concurrency = 10,
+  client,
+}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  const github = client || createGitHubClient(accessToken);
+
+  const eligible = items
+    .filter((item) => {
+      const ext = getFileExtension(item?.path);
+      return ext && PREVIEW_IMAGE_EXTENSIONS.has(ext);
+    })
+    .filter((item) => item.size === undefined || item.size <= maxAssetSizeBytes)
+    .slice(0, maxAssets);
+
+  const results = [];
+  let totalBytes = 0;
+
+  for (let i = 0; i < eligible.length; i += concurrency) {
+    if (totalBytes >= maxTotalBytes) break;
+    const batch = eligible.slice(i, i + concurrency);
+    const batchResults = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          let fileData;
+          if (item.sha) {
+            fileData = await getRepositoryBlob({
+              accessToken,
+              owner,
+              repo,
+              sha: item.sha,
+              client: github,
+            });
+          } else {
+            fileData = await getRepositoryFile({
+              accessToken,
+              owner,
+              repo,
+              path: item.path,
+              branch,
+              client: github,
+            });
+          }
+
+          if (!fileData?.content || fileData.encoding !== "base64") {
+            return null;
+          }
+
+          const cleanBase64 = String(fileData.content).replace(/\s+/g, "");
+          const buffer = Buffer.from(cleanBase64, "base64");
+          if (buffer.length > maxAssetSizeBytes) {
+            return null;
+          }
+
+          return {
+            path: item.path,
+            size: buffer.length,
+            buffer,
+          };
+        } catch (err) {
+          const status = err.statusCode || err.status || err.response?.status;
+          if (status === 401) {
+            throw err;
+          }
+          return null;
+        }
+      })
+    );
+
+    for (const entry of batchResults) {
+      if (entry && totalBytes + entry.size <= maxTotalBytes) {
+        results.push(entry);
+        totalBytes += entry.size;
+      }
+    }
+  }
+
+  return results;
+}
+
+
 /**
  * Search code inside a GitHub repository.
  */

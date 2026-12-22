@@ -126,12 +126,15 @@ export default function AgentTaskRunner({ repository }) {
       setShowPreview(Boolean(nextProject.entryFile));
       setStatus(response.result.success ? "completed" : "failed");
 
-      // Save to localStorage for Git Workflow pages (exclude heavy binary assets if quota is tight)
+      // Save to localStorage for Git Workflow / Preview pages (exclude heavy binary assets)
       if (typeof window !== "undefined") {
         try {
           const { workspaceAssets: _omitAssets, ...persistableResult } =
             response.result;
           void _omitAssets;
+          console.log(
+            `[PREVIEW-ASSETS] Stage 3 (AgentTaskRunner): sessionId=${response.result.sessionId || "none"} returned=${response.result.workspaceAssets?.length || 0}`
+          );
           localStorage.setItem(
             "repoassistant_active_task",
             JSON.stringify({

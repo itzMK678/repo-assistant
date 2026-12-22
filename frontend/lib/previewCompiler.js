@@ -43,8 +43,26 @@ export function isPreviewableFile(filePath = "") {
 export function normalizePath(p = "") {
   return String(p || "")
     .replaceAll("\\", "/")
-    .replace(/^\.\//, "")
-    .replace(/^\/+/, "");
+    .replace(/^(\.\/|\/)+/, "")
+    .replace(/\/{2,}/g, "/");
+}
+
+function safeDecodePath(p = "") {
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+}
+
+export function normalizeAssetPath(p = "") {
+  const unescaped = String(p || "")
+    .trim()
+    .replace(/\\+\s/g, " ")
+    .replaceAll("\\", "/")
+    .replace(/\/{2,}/g, "/")
+    .replace(/^(\.\/|\/)+/, "");
+  return safeDecodePath(unescaped);
 }
 
 export function detectPreviewMode(code = "", filePath = "") {
@@ -165,23 +183,69 @@ function parseJsonSafe(raw) {
   }
 }
 
+const assetMetaByMap = new WeakMap();
+
 function buildAssetMap(workspaceAssets = []) {
   const map = new Map();
+  const lowerMap = new Map();
+  const basenameCounts = new Map();
+  const basenameMap = new Map();
+
+  function registerKey(key, dataUrl) {
+    if (!key) return;
+    map.set(key, dataUrl);
+    const lower = key.toLowerCase();
+    if (!lowerMap.has(lower)) {
+      lowerMap.set(lower, dataUrl);
+    }
+  }
+
   for (const asset of workspaceAssets) {
     if (!asset?.path || !asset?.dataUrl) continue;
-    const norm = normalizePath(asset.path);
-    map.set(norm, asset.dataUrl);
-    map.set(`/${norm}`, asset.dataUrl);
+    const norm = normalizeAssetPath(asset.path);
+    registerKey(norm, asset.dataUrl);
+    registerKey(`/${norm}`, asset.dataUrl);
+
+    // Also register encoded variant without double-encoding
+    const encoded = encodeURI(norm);
+    if (encoded !== norm) {
+      registerKey(encoded, asset.dataUrl);
+      registerKey(`/${encoded}`, asset.dataUrl);
+    }
 
     if (norm.startsWith("public/")) {
       const publicRel = norm.slice("public/".length);
-      map.set(publicRel, asset.dataUrl);
-      map.set(`/${publicRel}`, asset.dataUrl);
+      registerKey(publicRel, asset.dataUrl);
+      registerKey(`/${publicRel}`, asset.dataUrl);
+      const encodedPublic = encodeURI(publicRel);
+      if (encodedPublic !== publicRel) {
+        registerKey(encodedPublic, asset.dataUrl);
+        registerKey(`/${encodedPublic}`, asset.dataUrl);
+      }
     }
     if (norm.startsWith("src/assets/")) {
-      map.set(`assets/${norm.slice("src/assets/".length)}`, asset.dataUrl);
+      const relAssets = `assets/${norm.slice("src/assets/".length)}`;
+      registerKey(relAssets, asset.dataUrl);
+      registerKey(`/${relAssets}`, asset.dataUrl);
+    }
+
+    const base = norm.includes("/")
+      ? norm.slice(norm.lastIndexOf("/") + 1).toLowerCase()
+      : norm.toLowerCase();
+    if (base) {
+      basenameCounts.set(base, (basenameCounts.get(base) || 0) + 1);
+      basenameMap.set(base, asset.dataUrl);
     }
   }
+
+  // Drop ambiguous basenames so we never guess between two different files
+  for (const [base, count] of basenameCounts.entries()) {
+    if (count > 1) {
+      basenameMap.delete(base);
+    }
+  }
+
+  assetMetaByMap.set(map, { lowerMap, basenameMap });
   return map;
 }
 
@@ -198,20 +262,74 @@ export function resolveAssetUrl(rawUrl = "", basePath = "", assetMap = new Map()
   }
 
   const withoutQuery = trimmed.split(/[?#]/)[0];
-
-  if (assetMap.has(withoutQuery)) return assetMap.get(withoutQuery);
-  const normDirect = normalizePath(withoutQuery);
-  if (assetMap.has(normDirect)) return assetMap.get(normDirect);
-  if (assetMap.has(`/${normDirect}`)) return assetMap.get(`/${normDirect}`);
-  if (assetMap.has(`public/${normDirect}`)) return assetMap.get(`public/${normDirect}`);
+  const normDirect = normalizeAssetPath(withoutQuery);
+  const candidates = [
+    withoutQuery,
+    normDirect,
+    `/${normDirect}`,
+    `public/${normDirect}`,
+    `/public/${normDirect}`,
+  ];
 
   if (withoutQuery.startsWith(".")) {
-    const resolved = joinRelativePath(basePath, withoutQuery);
-    if (assetMap.has(resolved)) return assetMap.get(resolved);
-    if (assetMap.has(`/${resolved}`)) return assetMap.get(`/${resolved}`);
-    if (assetMap.has(`public/${resolved}`)) return assetMap.get(`public/${resolved}`);
+    const resolvedRel = normalizeAssetPath(
+      joinRelativePath(basePath, normDirect)
+    );
+    if (resolvedRel) {
+      candidates.push(resolvedRel, `/${resolvedRel}`, `public/${resolvedRel}`);
+    }
   }
 
+  for (const candidate of candidates) {
+    if (assetMap.has(candidate)) {
+      console.log("[PREVIEW-ASSETS] resolveAssetUrl:", {
+        rawUrl: trimmed,
+        normalized: normDirect,
+        found: true,
+        matchType: "exact",
+        matchedKey: candidate,
+      });
+      return assetMap.get(candidate);
+    }
+  }
+
+  const meta = assetMetaByMap.get(assetMap);
+  if (meta) {
+    for (const candidate of candidates) {
+      const lower = candidate.toLowerCase();
+      if (meta.lowerMap.has(lower)) {
+        console.log("[PREVIEW-ASSETS] resolveAssetUrl:", {
+          rawUrl: trimmed,
+          normalized: normDirect,
+          found: true,
+          matchType: "case-insensitive",
+          matchedKey: candidate,
+        });
+        return meta.lowerMap.get(lower);
+      }
+    }
+
+    const base = normDirect.includes("/")
+      ? normDirect.slice(normDirect.lastIndexOf("/") + 1).toLowerCase()
+      : normDirect.toLowerCase();
+    if (base && meta.basenameMap.has(base)) {
+      console.log("[PREVIEW-ASSETS] resolveAssetUrl:", {
+        rawUrl: trimmed,
+        normalized: normDirect,
+        found: true,
+        matchType: "basename",
+        matchedKey: base,
+      });
+      return meta.basenameMap.get(base);
+    }
+  }
+
+  console.log("[PREVIEW-ASSETS] resolveAssetUrl:", {
+    rawUrl: trimmed,
+    normalized: normDirect,
+    found: false,
+    matchType: "none",
+  });
   return null;
 }
 
@@ -677,7 +795,20 @@ window.__PREVIEW_ROUTE__ = ${JSON.stringify(initialRoute)};
     if (target && target.tagName === 'IMG') {
       var badSrc = target.getAttribute('src') || '';
       if (badSrc && !badSrc.startsWith('data:')) {
-        var resolved = window.__PREVIEW_ASSETS__[badSrc] || window.__PREVIEW_ASSETS__[badSrc.replace(/^\\.?\\//, '')];
+        var cleanedSrc = badSrc
+          .replace(/\\\\+\s/g, ' ')
+          .replace(/\\\\/g, '/')
+          .replace(/\\/{2,}/g, '/')
+          .replace(/^(\\.\\/|\\/)+/, '');
+        var decodedSrc = cleanedSrc;
+        try { decodedSrc = decodeURIComponent(cleanedSrc); } catch (_) {}
+        var resolved =
+          window.__PREVIEW_ASSETS__[badSrc] ||
+          window.__PREVIEW_ASSETS__[cleanedSrc] ||
+          window.__PREVIEW_ASSETS__['/' + cleanedSrc] ||
+          window.__PREVIEW_ASSETS__[decodedSrc] ||
+          window.__PREVIEW_ASSETS__['/' + decodedSrc] ||
+          window.__PREVIEW_ASSETS__['public/' + decodedSrc];
         if (resolved) {
           target.setAttribute('src', resolved);
           return;
@@ -723,11 +854,11 @@ window.__PREVIEW_ROUTE__ = ${JSON.stringify(initialRoute)};
 }
 
 function buildImportMapWithShims(entryDataUrl, extraImports = {}) {
-  return {
-    react: "https://esm.sh/react@19",
-    "react/jsx-runtime": "https://esm.sh/react@19/jsx-runtime",
-    "react-dom": "https://esm.sh/react@19",
-    "react-dom/client": "https://esm.sh/react@19/client",
+ return {
+  react: "https://esm.sh/react@19",
+  "react/jsx-runtime": "https://esm.sh/react@19/jsx-runtime",
+  "react-dom": "https://esm.sh/react-dom@19?external=react",
+  "react-dom/client": "https://esm.sh/react-dom@19/client?external=react",
     "next/link": toDataModuleUrl(
       `import React from "react";
 export default function Link({ href = "#", onClick, children, ...props }) {
@@ -968,7 +1099,54 @@ export function buildPreviewDocument({
   const missingAssets = new Set();
 
   if (mode === "html") {
-    const htmlWithAssets = code
+    const aliasRoots = getAliasRoots(allFiles);
+
+    // Inline local <link rel="stylesheet" href="..."> from allFiles and rewrite url(...) inside
+    let htmlProcessed = code.replace(
+      /<link\b[^>]*\bhref\s*=\s*(['"])([^'"]+)\1[^>]*>/gi,
+      (full, _quote, rawHref) => {
+        if (!/\brel\s*=\s*['"]?stylesheet['"]?/i.test(full)) return full;
+        const href = rawHref.trim();
+        if (!href || /^(https?:|\/\/|data:)/i.test(href)) return full;
+        const normHref = normalizeAssetPath(href.split(/[?#]/)[0]);
+        const matchedCss =
+          resolveProjectFile(filePath, normHref, allFiles, aliasRoots) ||
+          allFiles.find(
+            (f) => normalizeAssetPath(f.path).toLowerCase() === normHref.toLowerCase()
+          );
+        if (matchedCss?.content) {
+          const rewritten = rewriteCssAssetUrls(
+            matchedCss.content,
+            matchedCss.path,
+            assetMap,
+            missingAssets
+          );
+          return `<style data-inlined-from="${matchedCss.path}">\n${rewritten}\n</style>`;
+        }
+        return full;
+      }
+    );
+
+    // Inline local <script src="..."></script> from allFiles
+    htmlProcessed = htmlProcessed.replace(
+      /<script\b[^>]*\bsrc\s*=\s*(['"])([^'"]+)\1[^>]*>\s*<\/script>/gi,
+      (full, _quote, rawSrc) => {
+        const src = rawSrc.trim();
+        if (!src || /^(https?:|\/\/|data:)/i.test(src)) return full;
+        const normSrc = normalizeAssetPath(src.split(/[?#]/)[0]);
+        const matchedJs =
+          resolveProjectFile(filePath, normSrc, allFiles, aliasRoots) ||
+          allFiles.find(
+            (f) => normalizeAssetPath(f.path).toLowerCase() === normSrc.toLowerCase()
+          );
+        if (matchedJs?.content) {
+          return `<script data-inlined-from="${matchedJs.path}">\n${matchedJs.content}\n</script>`;
+        }
+        return full;
+      }
+    );
+
+    const htmlWithAssets = htmlProcessed
       .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, quote, rawUrl) => {
         const trimmed = rawUrl.trim();
         if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("http") || trimmed.startsWith("#")) return full;

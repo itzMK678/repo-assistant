@@ -5,7 +5,8 @@ import { useState } from "react";
 import {
     analyzeRepository,
     getRepositoryFiles,
-    readRepositoryFile
+    readRepositoryFile,
+    getRepositoryAssets
 } from "../lib/api";
 import CodePreviewPanel from "./preview/CodePreviewPanel";
 import { detectProjectEntry } from "../lib/previewCompiler";
@@ -28,6 +29,7 @@ export default function RepositoryAnalyzer({
     const [previewLoading, setPreviewLoading] = useState(false);
     const [showProjectPreview, setShowProjectPreview] = useState(false);
     const [previewFiles, setPreviewFiles] = useState([]);
+    const [previewAssets, setPreviewAssets] = useState([]);
     const [activeRoute, setActiveRoute] = useState("/");
 
     async function handlePreviewProject() {
@@ -51,23 +53,35 @@ export default function RepositoryAnalyzer({
                 .filter((f) => f?.path && PREVIEW_FETCH_EXT.test(f.path))
                 .slice(0, MAX_PREVIEW_FILES);
 
-            const loaded = await Promise.all(
-                candidates.map(async (f) => {
-                    try {
-                        const res = await readRepositoryFile(owner, repo, f.path);
-                        return {
-                            path: f.path,
-                            content: res?.data?.content ?? "",
-                        };
-                    } catch {
-                        return null;
-                    }
-                })
-            );
+            const [loaded, assetsResult] = await Promise.all([
+                Promise.all(
+                    candidates.map(async (f) => {
+                        try {
+                            const res = await readRepositoryFile(owner, repo, f.path);
+                            return {
+                                path: f.path,
+                                content: res?.data?.content ?? "",
+                            };
+                        } catch {
+                            return null;
+                        }
+                    })
+                ),
+                getRepositoryAssets(owner, repo).catch((err) => {
+                    console.warn("[PREVIEW-ASSETS] Failed to fetch repo assets:", err?.message || err);
+                    return { data: [] };
+                }),
+            ]);
 
             const validFiles = loaded.filter(Boolean);
+            const loadedAssets = Array.isArray(assetsResult?.data) ? assetsResult.data : [];
+            console.log(
+                `[PREVIEW-ASSETS] RepositoryAnalyzer loaded ${validFiles.length} file(s) and ${loadedAssets.length} image asset(s):`,
+                loadedAssets.map((a) => a.path)
+            );
             const entry = detectProjectEntry(validFiles);
             setPreviewFiles(validFiles);
+            setPreviewAssets(loadedAssets);
             setActiveRoute(entry.routes?.[0]?.route || "/");
             setShowProjectPreview(true);
         } catch (err) {
@@ -179,11 +193,11 @@ export default function RepositoryAnalyzer({
                         </button>
                     </div>
                     <CodePreviewPanel
-                        key={`repo-site:${owner}/${repo}:${activeRoute}:${previewFiles.length}`}
+                        key={`repo-site:${owner}/${repo}:${activeRoute}:${previewFiles.length}:${previewAssets.length}`}
                         initialCode=""
                         filePath=""
                         workspaceFiles={previewFiles}
-                        workspaceAssets={[]}
+                        workspaceAssets={previewAssets}
                         previewScope="site"
                         activeRoute={activeRoute}
                         onRouteChange={setActiveRoute}

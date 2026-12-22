@@ -3,6 +3,11 @@ import {
 } from "../services/agent/agent.service.js";
 
 import {
+    storePreviewAssets,
+    getPreviewAssets,
+} from "../services/agent/preview-assets.service.js";
+
+import {
     prepareRepositoryWorkspace,
     cleanupRepositoryWorkspace,
 } from "../services/agent/repository-workspace.service.js";
@@ -48,6 +53,23 @@ export async function runAgentController(
                 workspacePath: resolvedWorkspacePath,
             });
 
+        if (
+            result?.sessionId &&
+            Array.isArray(result.workspaceAssets) &&
+            result.workspaceAssets.length > 0
+        ) {
+            storePreviewAssets({
+                sessionId: result.sessionId,
+                userId: req.user?.id,
+                assets: result.workspaceAssets,
+            });
+        }
+
+        console.log(
+            `[PREVIEW-ASSETS] Stage 2 (agent/run): sessionId=${result?.sessionId || "none"} stored=${result?.workspaceAssets?.length || 0} paths=`,
+            (result?.workspaceAssets || []).map((a) => a.path)
+        );
+
         res.json({
             success: true,
             result,
@@ -59,6 +81,33 @@ export async function runAgentController(
             await cleanupRepositoryWorkspace(resolvedWorkspacePath);
         }
     }
+}
+
+export async function getPreviewAssetsController(
+    req,
+    res
+) {
+    const { sessionId } = req.params;
+    const assets = getPreviewAssets(sessionId, req.user?.id);
+
+    console.log(
+        `[PREVIEW-ASSETS] Stage 2b (GET preview-assets): sessionId=${sessionId} found=${assets ? assets.length : "null"}`
+    );
+
+    if (!assets) {
+        return res.status(404).json({
+            success: false,
+            message: "Preview assets not found or expired.",
+        });
+    }
+
+    res.json({
+        success: true,
+        data: {
+            sessionId,
+            assets,
+        },
+    });
 }
 
 export async function publishAgentChangesController(

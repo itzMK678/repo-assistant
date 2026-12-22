@@ -111,6 +111,12 @@ export default function ComponentPreview({
     runtimeErrorState?.forKey === previewKey ? runtimeErrorState.error : null;
   const activeError = compiled.compileError || runtimeError;
 
+  useEffect(() => {
+    console.log(
+      `[PREVIEW-ASSETS] Stage 5 (ComponentPreview): scope=${previewScope} assetsReceived=${workspaceAssets.length} missingCompiled=${compiled.missingAssets?.length || 0}`
+    );
+  }, [previewScope, workspaceAssets.length, compiled.missingAssets]);
+
   const missingAssets = useMemo(() => {
     const set = new Set(compiled.missingAssets || []);
     if (runtimeMissingState.forKey === previewKey) {
@@ -122,7 +128,8 @@ export default function ComponentPreview({
   }, [compiled.missingAssets, runtimeMissingState, previewKey]);
 
   const frameWidth = VIEWPORT_WIDTHS[viewport] || "100%";
-
+console.log("Preview assets:", workspaceAssets.length);
+console.log("Preview asset paths:", workspaceAssets.map(a => a.path));
   return (
     <div
       className="relative w-full overflow-hidden bg-black"

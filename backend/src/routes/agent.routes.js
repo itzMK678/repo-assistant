@@ -3,6 +3,7 @@ import express from "express";
 import {
     runAgentController,
     publishAgentChangesController,
+    getPreviewAssetsController,
 } from "../controllers/agent.controller.js";
 
 import {
@@ -16,6 +17,12 @@ router.post(
     "/run",
     requireAuth,
     runAgentController
+);
+
+router.get(
+    "/preview-assets/:sessionId",
+    requireAuth,
+    getPreviewAssetsController
 );
 
 router.post(

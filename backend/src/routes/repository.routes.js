@@ -4,6 +4,7 @@ import {
     analyzeRepositoryController,
     listRepositoryFilesController,
     readRepositoryFileController,
+    getRepositoryAssetsController,
     searchRepositoryController,
     detectProjectTypeController
 } from "../controllers/repository.controller.js";
@@ -27,6 +28,11 @@ router.get(
 router.get(
     "/:owner/:repo/file",
     readRepositoryFileController
+);
+
+router.get(
+    "/:owner/:repo/assets",
+    getRepositoryAssetsController
 );
 
 router.get(

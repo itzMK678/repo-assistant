@@ -6,7 +6,23 @@ import {
     detectProjectType
 } from "../services/repository/repository-analyzer.service.js";
 
-import { getGithubAccessToken } from "../services/github/github.service.js";
+import {
+    getGithubAccessToken,
+    getRepository,
+    getRepositoryTree,
+    fetchRepositoryImageAssets,
+} from "../services/github/github.service.js";
+
+const REPO_IMAGE_MIME_TYPES = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    svg: "image/svg+xml",
+    ico: "image/x-icon",
+    avif: "image/avif",
+};
 
 
 async function getGitHubToken(req) {
@@ -159,6 +175,60 @@ export async function searchRepositoryController(
     }
 }
 
+
+/**
+ * GET /api/repositories/:owner/:repo/assets
+ * Returns binary image assets as data URLs for live repository previews.
+ */
+export async function getRepositoryAssetsController(req, res, next) {
+    try {
+        const { owner, repo } = req.params;
+        const accessToken = await getGitHubToken(req);
+
+        const repoInfo = await getRepository({ accessToken, owner, repo });
+        const branch = req.query.branch || repoInfo.default_branch;
+
+        const treeData = await getRepositoryTree({
+            accessToken,
+            owner,
+            repo,
+            branch,
+        });
+
+        const blobs = (treeData?.tree || []).filter((item) => item.type === "blob");
+        const fetchedImages = await fetchRepositoryImageAssets({
+            accessToken,
+            owner,
+            repo,
+            branch,
+            items: blobs,
+        });
+
+        const assets = fetchedImages.map((img) => {
+            const ext = img.path.includes(".")
+                ? img.path.slice(img.path.lastIndexOf(".") + 1).toLowerCase()
+                : "";
+            const mimeType = REPO_IMAGE_MIME_TYPES[ext] || "application/octet-stream";
+            return {
+                path: img.path.replaceAll("\\", "/"),
+                mimeType,
+                dataUrl: `data:${mimeType};base64,${img.buffer.toString("base64")}`,
+            };
+        });
+
+        console.log(
+            `[PREVIEW-ASSETS] GET /repositories/${owner}/${repo}/assets -> ${assets.length} image asset(s):`,
+            assets.map((a) => a.path)
+        );
+
+        res.json({
+            success: true,
+            data: assets,
+        });
+    } catch (error) {
+        next(error);
+    }
+}
 
 /**
  * GET /api/repositories/:owner/:repo/project-type

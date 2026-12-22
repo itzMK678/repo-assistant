@@ -8,9 +8,11 @@ import {
     getRepository,
     getRepositoryTree,
     fetchRepositoryFilesContent,
+    fetchRepositoryImageAssets,
 } from "../github/github.service.js";
 
 import {
+    resolveWorkspacePath,
     writeWorkspaceFile,
 } from "./workspace.service.js";
 
@@ -150,6 +152,27 @@ export async function prepareRepositoryWorkspace({
                         content: file.content,
                     });
                 }
+
+                // Also fetch binary image assets so preview can serve them as data URLs
+                const fetchedImages = await fetchRepositoryImageAssets({
+                    accessToken: token,
+                    owner,
+                    repo,
+                    branch,
+                    items: blobs,
+                    concurrency: FETCH_CONCURRENCY,
+                });
+
+                for (const img of fetchedImages) {
+                    const fullPath = resolveWorkspacePath(targetDir, img.path);
+                    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+                    await fs.writeFile(fullPath, img.buffer);
+                }
+
+                console.log(
+                    `[PREVIEW-ASSETS] Stage 1 (workspace): fetched ${fetchedImages.length} image asset(s) for ${owner}/${repo}:`,
+                    fetchedImages.map((img) => img.path)
+                );
             } catch (err) {
                 console.error("Failed to fetch repository files from GitHub:", err.message);
                 if (err.statusCode === 401 || err.status === 401) {
