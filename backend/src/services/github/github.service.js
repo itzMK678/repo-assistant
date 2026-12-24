@@ -749,8 +749,12 @@ const PREVIEW_IMAGE_EXTENSIONS = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "avif",
 ]);
 
+const PREVIEW_VIDEO_EXTENSIONS = new Set([
+  "mp4", "webm", "ogg", "mov",
+]);
+
 /**
- * Fetch binary image assets from a GitHub repository as raw Buffers
+ * Fetch binary image and video assets from a GitHub repository as raw Buffers
  * so they can be written cleanly into the temporary agent workspace.
  */
 export async function fetchRepositoryImageAssets({
@@ -760,8 +764,8 @@ export async function fetchRepositoryImageAssets({
   branch,
   items = [],
   maxAssets = 60,
-  maxAssetSizeBytes = 2 * 1024 * 1024,
-  maxTotalBytes = 8 * 1024 * 1024,
+  maxAssetSizeBytes = 15 * 1024 * 1024,
+  maxTotalBytes = 32 * 1024 * 1024,
   concurrency = 10,
   client,
 }) {
@@ -773,15 +777,19 @@ export async function fetchRepositoryImageAssets({
 
   const imageCandidates = items.filter((item) => {
     const ext = getFileExtension(item?.path);
-    return ext && PREVIEW_IMAGE_EXTENSIONS.has(ext);
+    return ext && (PREVIEW_IMAGE_EXTENSIONS.has(ext) || PREVIEW_VIDEO_EXTENSIONS.has(ext));
   });
+
+  const videoCandidates = imageCandidates.filter((item) =>
+    PREVIEW_VIDEO_EXTENSIONS.has(getFileExtension(item?.path))
+  );
 
   const oversized = imageCandidates.filter(
     (item) => item.size !== undefined && item.size > maxAssetSizeBytes
   );
   if (oversized.length > 0) {
     console.warn(
-      `[PREVIEW-ASSETS] Skipped ${oversized.length} oversized image(s) (>${maxAssetSizeBytes} bytes):`,
+      `[PREVIEW-ASSETS] Skipped ${oversized.length} oversized media asset(s) (>${maxAssetSizeBytes} bytes):`,
       oversized.map((item) => `${item.path} (${item.size} bytes)`)
     );
   }
@@ -791,7 +799,7 @@ export async function fetchRepositoryImageAssets({
     .slice(0, maxAssets);
 
   console.log(
-    `[PREVIEW-ASSETS] fetchRepositoryImageAssets: ${items.length} tree items -> ${imageCandidates.length} image candidate(s), ${eligible.length} eligible`
+    `[PREVIEW-ASSETS] fetchRepositoryImageAssets: ${items.length} tree items -> ${imageCandidates.length} media candidate(s) (${videoCandidates.length} video), ${eligible.length} eligible`
   );
 
   const results = [];

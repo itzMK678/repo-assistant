@@ -19,8 +19,8 @@ import {
 } from "./workspace.service.js";
 
 const MAX_SNAPSHOT_FILE_BYTES = 512 * 1024;
-const MAX_ASSET_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_TOTAL_ASSETS_BYTES = 8 * 1024 * 1024;
+const MAX_ASSET_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_TOTAL_ASSETS_BYTES = 32 * 1024 * 1024;
 const MAX_PREVIEW_TEXT_FILES = 200;
 const SKIP_DIRS = new Set([".git", "node_modules", ".next", "dist", "build"]);
 
@@ -33,6 +33,10 @@ const IMAGE_MIME_TYPES = {
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
     ".avif": "image/avif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".ogg": "video/ogg",
+    ".mov": "video/quicktime",
 };
 
 const TEXT_EXTENSIONS = new Set([

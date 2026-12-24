@@ -22,6 +22,10 @@ const REPO_IMAGE_MIME_TYPES = {
     svg: "image/svg+xml",
     ico: "image/x-icon",
     avif: "image/avif",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    ogg: "video/ogg",
+    mov: "video/quicktime",
 };
 
 
@@ -216,9 +220,10 @@ export async function getRepositoryAssetsController(req, res, next) {
             };
         });
 
+        const videoCount = assets.filter((a) => a.mimeType.startsWith("video/")).length;
         console.log(
-            `[PREVIEW-ASSETS] GET /repositories/${owner}/${repo}/assets -> ${assets.length} image asset(s):`,
-            assets.map((a) => a.path)
+            `[PREVIEW-ASSETS] GET /repositories/${owner}/${repo}/assets -> ${assets.length} media asset(s) (${videoCount} video):`,
+            assets.map((a) => `${a.path} (${a.mimeType})`)
         );
 
         res.json({
