@@ -68,7 +68,9 @@ export default function RepositoryAnalyzer({
                     })
                 ),
                 getRepositoryAssets(owner, repo).catch((err) => {
-                    console.warn("[PREVIEW-ASSETS] Failed to fetch repo assets:", err?.message || err);
+                    const msg = err?.message || "Failed to fetch repository image assets.";
+                    console.warn("[PREVIEW-ASSETS] Failed to fetch repo assets:", msg);
+                    setError(`Preview loaded, but image assets could not be fetched: ${msg}`);
                     return { data: [] };
                 }),
             ]);

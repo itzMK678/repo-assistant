@@ -771,13 +771,28 @@ export async function fetchRepositoryImageAssets({
 
   const github = client || createGitHubClient(accessToken);
 
-  const eligible = items
-    .filter((item) => {
-      const ext = getFileExtension(item?.path);
-      return ext && PREVIEW_IMAGE_EXTENSIONS.has(ext);
-    })
+  const imageCandidates = items.filter((item) => {
+    const ext = getFileExtension(item?.path);
+    return ext && PREVIEW_IMAGE_EXTENSIONS.has(ext);
+  });
+
+  const oversized = imageCandidates.filter(
+    (item) => item.size !== undefined && item.size > maxAssetSizeBytes
+  );
+  if (oversized.length > 0) {
+    console.warn(
+      `[PREVIEW-ASSETS] Skipped ${oversized.length} oversized image(s) (>${maxAssetSizeBytes} bytes):`,
+      oversized.map((item) => `${item.path} (${item.size} bytes)`)
+    );
+  }
+
+  const eligible = imageCandidates
     .filter((item) => item.size === undefined || item.size <= maxAssetSizeBytes)
     .slice(0, maxAssets);
+
+  console.log(
+    `[PREVIEW-ASSETS] fetchRepositoryImageAssets: ${items.length} tree items -> ${imageCandidates.length} image candidate(s), ${eligible.length} eligible`
+  );
 
   const results = [];
   let totalBytes = 0;
@@ -809,12 +824,18 @@ export async function fetchRepositoryImageAssets({
           }
 
           if (!fileData?.content || fileData.encoding !== "base64") {
+            console.warn(
+              `[PREVIEW-ASSETS] Skipping ${item.path}: unexpected encoding=${fileData?.encoding || "none"} hasContent=${Boolean(fileData?.content)}`
+            );
             return null;
           }
 
           const cleanBase64 = String(fileData.content).replace(/\s+/g, "");
           const buffer = Buffer.from(cleanBase64, "base64");
           if (buffer.length > maxAssetSizeBytes) {
+            console.warn(
+              `[PREVIEW-ASSETS] Skipping ${item.path}: decoded buffer ${buffer.length} bytes > ${maxAssetSizeBytes}`
+            );
             return null;
           }
 
@@ -825,6 +846,9 @@ export async function fetchRepositoryImageAssets({
           };
         } catch (err) {
           const status = err.statusCode || err.status || err.response?.status;
+          console.warn(
+            `[PREVIEW-ASSETS] Failed to fetch image ${item.path}: status=${status || "unknown"} ${err.message}`
+          );
           if (status === 401) {
             throw err;
           }
