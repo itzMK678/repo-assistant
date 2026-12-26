@@ -37,7 +37,7 @@ export default function Navbar() {
         <div className="hidden items-center gap-8 text-sm text-zinc-300 md:flex">
           <a href="#features" className="hover:text-white transition">Features</a>
           <a href="#pricing" className="hover:text-white transition">Pricing</a>
-          <a href="#docs" className="hover:text-white transition">Doloc</a>
+          <a href="#docs" className="hover:text-white transition">Doc</a>
         </div>
 
         <div className="hidden items-center gap-3 md:flex">
